@@ -1,0 +1,9 @@
+google-ads
+gspread
+google-auth
+pandas
+beautifulsoup4
+requests
+oauth2client
+python-dotenv
+groq
