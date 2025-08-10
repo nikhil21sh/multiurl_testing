@@ -7,3 +7,5 @@ requests
 oauth2client
 python-dotenv
 groq
+rapidfuzz
+sentence-transformers
