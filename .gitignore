@@ -1,0 +1,19 @@
+# Ignore the Google Ads config file
+backend/google-ads.yaml
+
+# Python specific
+__pycache__/
+*.pyc
+.env
+venv/
+
+# Node / React specific
+node_modules/
+frontend/node_modules/
+build/
+frontend/build/
+.npm
+
+# Common OS-generated files
+.DS_Store
+Thumbs.db
