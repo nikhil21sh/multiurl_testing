@@ -7,12 +7,16 @@ import pandas as pd
 from google.ads.googleads.client import GoogleAdsClient
 import pipeline
 from augmentation import run_augmentation
+import os
+
+from dotenv import load_dotenv, find_dotenv
+load_dotenv(find_dotenv(), override=True)
 
 app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"], 
+    allow_origins=os.getenv("BACKEND_URL", "http://54.68.44.44:8000/"), 
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
