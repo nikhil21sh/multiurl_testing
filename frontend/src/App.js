@@ -210,7 +210,7 @@ function App() {
     fd.append("n", String(nClamped));
 
     try {
-      const response = await axios.post("http://localhost:8000/get-augmented-keywords", fd, {
+      const response = await axios.post( process.env.BACKEND_URL+"get-augmented-keywords", fd, {
         responseType: "blob",
       });
       
