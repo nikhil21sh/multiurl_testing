@@ -160,7 +160,7 @@ function App() {
     fd.append("end_date", formData.end_date || "");
 
     try {
-      const response = await axios.post( process.env.BACKEND_URL+"get-keywords", fd, {
+      const response = await axios.post( process.env.REACT_APP_BACKEND_URL+"get-keywords", fd, {
         responseType: "blob",
       });
       await downloadAndPreviewCSV(response.data, "historical_keywords.csv", true);
@@ -210,7 +210,7 @@ function App() {
     fd.append("n", String(nClamped));
 
     try {
-      const response = await axios.post( process.env.BACKEND_URL+"get-augmented-keywords", fd, {
+      const response = await axios.post( process.env.REACT_APP_BACKEND_URL+"get-augmented-keywords", fd, {
         responseType: "blob",
       });
       
