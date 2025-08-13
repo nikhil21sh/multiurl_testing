@@ -435,50 +435,60 @@ function App() {
               <table className="keywords-table">
                 <thead>
                   <tr>
-                    {isAugmentedKeywords ? (
-                      // Augmented keywords - show all enriched features
-                      <>
-                        <th>Keyword</th>
-                        <th>Search Volume</th>
-                        <th>High Bid</th>
-                        <th>Low Bid</th>
-                        <th>Landing Page Relevancy</th>
-                        <th>Overall Site Relevance</th>
-                        <th>LLM CVR Score</th>
-                        <th>GPT Conf Level</th>
-                        <th>Claude Conf Level</th>
-                      </>
-                    ) : (
-                      // Historical keywords - show only 5 basic columns
-                      <>
-                        <th>Keyword</th>
-                        <th>Search Volume</th>
-                        <th>Low Bid</th>
-                        <th>High Bid</th>
-                        <th>CVR</th>
-                        <th>Cost</th>
-                      </>
-                    )}
+                    {/* ...inside your <thead> for augmented keywords... */}
+                  {isAugmentedKeywords ? (
+                    <>
+                      <th>Keyword</th>
+                      <th>Search Volume</th>
+                      <th>High Bid</th>
+                      <th>Low Bid</th>
+                      <th>Landing Page Relevancy</th>
+                      <th>Overall Site Relevance</th>
+                      <th>Score</th>           {/* was LLM CVR Score */}
+                      <th>Confidence</th>      {/* was GPT/Claude split */}
+                    </>
+                  ) : (
+                    <>
+                      <th>Keyword</th>
+                      <th>Search Volume</th>
+                      <th>Low Bid</th>
+                      <th>High Bid</th>
+                      <th>CVR</th>
+                      <th>Cost</th>
+                    </>
+                  )}
+
                   </tr>
                 </thead>
                 <tbody>
                   {keywords.map((row, rowIndex) => (
                     <tr key={rowIndex}>
                       {isAugmentedKeywords ? (
-                        // Augmented keywords - show all enriched features
                         <>
                           <td className="bold">{row.Keyword || ""}</td>
-                          <td>{row.search_volume || ""}</td>
-                          <td>${row.high_bid || ""}</td>
-                          <td>${row.low_bid || ""}</td>
-                          <td>{(row.landing_page_relevancy * 100 || 0).toFixed(1)}%</td>
-                          <td>{(row.overall_site_relevance * 100 || 0).toFixed(1)}%</td>
-                          <td>{row.llm_cvr_score || ""}</td>
-                          <td>{row.gpt_conf_level || ""}</td>
-                          <td>{row.claude_conf_level || ""}</td>
+                          <td>{row.search_volume ?? ""}</td>
+                          <td>${row.high_bid ?? ""}</td>
+                          <td>${row.low_bid ?? ""}</td>
+                          <td>
+                            {Number.isFinite(parseFloat(row.landing_page_relevancy))
+                              ? `${(parseFloat(row.landing_page_relevancy) * 100).toFixed(1)}%`
+                              : ""}
+                          </td>
+                          <td>
+                            {Number.isFinite(parseFloat(row.overall_site_relevance))
+                              ? `${(parseFloat(row.overall_site_relevance) * 100).toFixed(1)}%`
+                              : ""}
+                          </td>
+                          {/* Score: prefer llm_cvr_score, else p_score */}
+                          <td>{row.llm_cvr_score ?? row.p_score ?? ""}</td>
+                          {/* Confidence: prefer single merged level, else show GPT/Claude if present */}
+                          <td>
+                            {row.confidence_level
+                              ? row.confidence_level
+                              : [row.gpt_conf_level, row.claude_conf_level].filter(Boolean).join(" / ")}
+                          </td>
                         </>
                       ) : (
-                        // Historical keywords - show only 5 basic columns
                         <>
                           <td className="bold">{row.Keyword || ""}</td>
                           <td>{row.search_volume || ""}</td>
@@ -488,6 +498,7 @@ function App() {
                           <td>${row.cost || ""}</td>
                         </>
                       )}
+
                     </tr>
                   ))}
                 </tbody>
