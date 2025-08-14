@@ -211,6 +211,7 @@ function App() {
 
     try {
       const response = await axios.post( process.env.REACT_APP_BACKEND_URL+"get-augmented-keywords", fd, {
+        timeout: 600000, // 10 minutes
         responseType: "blob",
       });
       
