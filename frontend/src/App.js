@@ -3,8 +3,8 @@ import axios from "axios";
 import "./App.css";
 
 const LOCATION_OPTIONS = [
-  "India",
   "United States",
+  "India",
   "United Kingdom",
   "Australia",
   "Canada",
@@ -16,7 +16,7 @@ function App() {
     brand_website: "",
     brand_landing_page_url: "",
     google_ads_client_id: "",
-    service_locations: "India",
+    service_locations: "United States",
     search_volume: 1000,
     cvr: 0.02,
     cost: 0,
@@ -446,6 +446,7 @@ function App() {
                       <th>Landing Page Relevancy</th>
                       <th>Overall Site Relevance</th>
                       <th>Score</th>           {/* was LLM CVR Score */}
+                      <th>Confidence</th>
            
                     </>
                   ) : (
