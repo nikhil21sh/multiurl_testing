@@ -497,6 +497,52 @@ body {
     transform: translateX(100%);
   }
 }
+/* Add this to the end of App.css */
+
+/* Custom Radio Button Container */
+.keyword-source-container {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
+  margin-bottom: 2.5rem;
+}
+
+.keyword-source-option {
+  position: relative;
+}
+
+.keyword-source-option input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.keyword-source-option label {
+  display: block;
+  padding: 1.5rem;
+  background: rgba(31, 41, 55, 0.5);
+  border: 1px solid #374151;
+  border-radius: 8px;
+  text-align: center;
+  font-weight: 600;
+  transition: all 0.3s ease;
+}
+
+/* Style for when the radio button is selected */
+.keyword-source-option input[type="radio"]:checked + label {
+  background: rgba(59, 130, 246, 0.1);
+  border-color: #3b82f6;
+  color: #3b82f6;
+  box-shadow: 0 0 15px rgba(59, 130, 246, 0.2);
+}
+
+.keyword-source-option label:hover {
+  border-color: #4b5563;
+}
+
+
 
 /* Ensure content is always visible after animation */
 .step-content,
