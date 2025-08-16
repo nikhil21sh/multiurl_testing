@@ -406,6 +406,9 @@ def combine_reasoning(gpt_reason: Optional[str], cla_reason: Optional[str]) -> O
     return (max(cands, key=lambda s: len(s.strip()))[:1000].strip() if cands else None)
 
 # ---------- Pipeline ----------
+import json
+import time
+
 def run_pipeline_model(df: pd.DataFrame, brand_url: str, landing_url: str) -> pd.DataFrame:
     """
     Run the pipeline model on input DataFrame with brand and landing URLs.
@@ -418,6 +421,9 @@ def run_pipeline_model(df: pd.DataFrame, brand_url: str, landing_url: str) -> pd
     Returns:
         DataFrame with enriched columns
     """
+    yield json.dumps({'stage': '1/5: Preparing keyword analysis...', 'percent': 0})
+    time.sleep(1) # Simulate setup
+    yield json.dumps({'stage': '1/5: Preparing keyword analysis...', 'percent': 5})
     required = ["Keyword","search_volume","high_bid","low_bid"]
     for c in required:
         if c not in df.columns:
@@ -434,31 +440,28 @@ def run_pipeline_model(df: pd.DataFrame, brand_url: str, landing_url: str) -> pd
     print("Loading encoder…")
     st_model = SentenceTransformer("all-MiniLM-L6-v2")
     st_model.max_seq_length = 256  # optional; helps memory slightly
+    yield json.dumps({'stage': '1/5: Model loaded, processing text...', 'percent': 10})
 
     print("Embedding landing page chunks…")
     landing_embs = embed_chunks(st_model, landing_chunks)  # [Nl, D], normalized
 
     # Crawl & embed brand site once
+    yield json.dumps({'stage': '2/5: Crawling website...', 'percent': 15})
     print("Crawling brand site…")
-    with tqdm(total=MAX_BRAND_PAGES, desc="Crawling brand site", unit="page", dynamic_ncols=True) as pb_crawl:
-        brand_pages = crawl_domain(brand_url, MAX_BRAND_PAGES, CRAWL_DELAY, progress=pb_crawl)
+    
+    brand_pages = crawl_domain(brand_url, MAX_BRAND_PAGES, CRAWL_DELAY)
 
     print("Building brand site chunks…")
     brand_chunks = build_corpus_chunks(brand_pages)
-
+    yield json.dumps({'stage': '2/5: Website crawling complete.', 'percent': 25})
+    yield json.dumps({'stage': 'Embedding data for analysis...', 'percent': 30})
     print("Embedding brand site chunks…")
     brand_embs = embed_chunks(st_model, brand_chunks)  # [Nb, D], normalized
 
     # ===== Embeddings for ALL keywords (micro-batched) =====
     print("Embedding keywords…")
-    keywords_list: List[str] = df["Keyword"].astype(str).tolist()
-    queries_emb = st_model.encode(
-        keywords_list,
-        batch_size=ENC_BATCH,
-        convert_to_tensor=True,
-        normalize_embeddings=True,
-        show_progress_bar=True,
-    )
+    queries_emb = st_model.encode(df["Keyword"].astype(str).tolist(), batch_size=ENC_BATCH, convert_to_tensor=True, normalize_embeddings=True)
+    yield json.dumps({'stage': 'Embedding complete.', 'percent': 40})
 
     print("Computing relevancy scores (blockwise)…")
     # Landing-page relevancy (blockwise max)
@@ -518,35 +521,51 @@ def run_pipeline_model(df: pd.DataFrame, brand_url: str, landing_url: str) -> pd
 
         time.sleep(0.02)  # tiny backoff
         return i_row, p_score, merged_level, (merged_reason[:2000].strip() if merged_reason else None)
-
+    
+    total_keywords = len(df)
     p_scores = [None] * len(df)
     conf_lvls = [None] * len(df)
     reasons   = [None] * len(df)
 
     if not OPENAI_API_KEY and not ANTHROPIC_API_KEY:
         print("⚠️ Neither OPENAI_API_KEY nor ANTHROPIC_API_KEY is set. p_score/confidence/reasoning will be empty.")
+        yield json.dumps({'stage': '3/5: Generating LLM scores... (Skipped)', 'percent': 95})
     else:
-        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex, \
-             tqdm(total=len(df), desc="LLM scoring", unit="kw", dynamic_ncols=True) as pbar:
+        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
             futures = [ex.submit(score_one, i) for i in range(len(df))]
+            processed_count = 0
             for fut in as_completed(futures):
                 i_row, p_score, lvl, reason = fut.result()
-                p_scores[i_row] = p_score
-                conf_lvls[i_row] = lvl
-                reasons[i_row]   = reason
-                pbar.update(1)
+                p_scores[i_row], conf_lvls[i_row], reasons[i_row] = p_score, lvl, reason
+                processed_count += 1
+                
+                # Calculate percentage within the 40% to 95% range for this stage
+                llm_progress_percent = 40 + int((processed_count / total_keywords) * 55) # 55 is range (95-40)
+                
+                yield json.dumps({
+                    'stage': f'3/5: Generating LLM scores... ({processed_count}/{total_keywords})',
+                    'percent': llm_progress_percent
+                })
 
     # Attach columns
+    yield json.dumps({'stage': '4/5: Extracting predicted scores...', 'percent': 95})
     df["p_score"]          = p_scores
     df["confidence_level"] = conf_lvls
     df["reasoning"]        = reasons
+    time.sleep(1) # Simulate final data assembly
 
+    # Stage 5: Almost Complete
+    yield json.dumps({'stage': '5/5: Almost complete...', 'percent': 99})
     # Save
     out_cols = [
         "Keyword","search_volume","high_bid","low_bid",
         "landing_page_relevancy","overall_site_relevance","p_score",
         "confidence_level","reasoning"
     ]
-    return df[out_cols]
+    final_df = df.reindex(columns=out_cols, fill_value=None)
+    time.sleep(0.5)
+
+    # Final Event: Completion with Data
+    return final_df
 # Legacy main function removed - use run_pipeline_model() function instead
 # This module is now designed to be imported and used as a library

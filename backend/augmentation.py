@@ -8,6 +8,7 @@ from rapidfuzz import fuzz
 from sentence_transformers import SentenceTransformer, util
 import torch
 from pipeline_model import run_pipeline_model
+import json
 
 semantic_model = SentenceTransformer('all-MiniLM-L6-v2')
 
@@ -86,6 +87,7 @@ def run_augmentation(
     location_id: int = 2356,
 ):
     try:
+        yield json.dumps({'stage': '1/9: Initializing augmentation...', 'percent': 0})
         # 1️⃣ Check if historical CSV exists
         if not os.path.exists(historical_csv_path):
             raise FileNotFoundError(f"Historical keyword CSV not found: {historical_csv_path}")
@@ -94,9 +96,11 @@ def run_augmentation(
         K_h = pd.read_csv(historical_csv_path)
         if K_h.empty or "cvr" not in K_h.columns or "Keyword" not in K_h.columns:
             # Return empty DF if structure is not usable
+            yield json.dumps({'stage': 'Complete', 'percent': 100, 'data': pd.DataFrame().to_csv(index=False)})
             return pd.DataFrame()
 
         # 3️⃣ Get top N keywords by CVR
+        yield json.dumps({'stage': '2/9: Analyzing historical keywords...', 'percent': 5})
         top_keywords = (
             K_h[K_h["cvr"] >= 0]
             .sort_values("cvr", ascending=False)
@@ -106,6 +110,7 @@ def run_augmentation(
         )
         if not top_keywords:
             # Return empty if no seeds are available
+            yield json.dumps({'stage': 'Complete', 'percent': 100, 'data': pd.DataFrame().to_csv(index=False)})
             return pd.DataFrame()
 
         # 4️⃣ Load Google Ads Client
@@ -114,6 +119,7 @@ def run_augmentation(
             raise FileNotFoundError(f"Google Ads config file missing: {config_path}")
         try:
             client = GoogleAdsClient.load_from_storage(config_path)
+            yield json.dumps({'stage': '3/9: Generating seed keywords from Google...', 'percent': 10})
         except Exception as e:
             raise RuntimeError(f"Failed to load Google Ads Client: {e}")
 
@@ -152,17 +158,21 @@ def run_augmentation(
 
         # 6️⃣ Use seed results (no merging needed for single competitor)
         all_ideas_df = seed_df
-
+        yield json.dumps({'stage': '4/9: Received keyword ideas...', 'percent': 20})
         if all_ideas_df.empty:
+            yield json.dumps({'stage': 'Complete', 'percent': 100, 'data': pd.DataFrame().to_csv(index=False)})
             return pd.DataFrame()
 
         # 7️⃣ Filter keywords by volume & bid
+        yield json.dumps({'stage': '5/9: Filtering keywords by volume & bid...', 'percent': 25})
         filtered_df = filter_keywords(all_ideas_df, min_volume=1000, max_high_bid=2)
         if filtered_df.empty:
+            yield json.dumps({'stage': 'Complete', 'percent': 100, 'data': pd.DataFrame().to_csv(index=False)})
             return pd.DataFrame()
 
         # 8️⃣ Get site content (limit to avoid huge embeddings)
         try:
+            yield json.dumps({'stage': '6/9: Fetching brand website content...', 'percent': 30})
             site_content = get_site_content(brand_url)
             if len(site_content) > 5000:
                 site_content = site_content[:5000]  # truncate
@@ -171,16 +181,23 @@ def run_augmentation(
             return pd.DataFrame()
 
         # 9️⃣ Check relevancy
+        yield json.dumps({'stage': '7/9: Analyzing keyword relevancy...', 'percent': 35})
         relevant_df = check_relevancy(filtered_df, site_content)
         if relevant_df.empty:
             return pd.DataFrame()
 
         # 🔟 Run pipeline model to enrich keywords
+        yield json.dumps({'stage': '8/9: Starting deep enrichment pipeline...', 'percent': 40})
         try:
-            enriched_df = run_pipeline_model(relevant_df, brand_url, landing_url)
+            enriched_df = yield from run_pipeline_model(relevant_df, brand_url, landing_url)
             if enriched_df.empty:
                 raise RuntimeError("Model failed to generate augmented keywords")
-            return enriched_df
+            yield json.dumps({'stage': '9/9: Finalizing results...', 'percent': 99})
+            yield json.dumps({
+            'stage': 'Complete',
+            'percent': 100,
+            'data': enriched_df.to_csv(index=False)
+        })
         except Exception as e:
             raise RuntimeError(f"Pipeline model failed: {e}")
 
@@ -190,7 +207,17 @@ def run_augmentation(
         raise RuntimeError(f"Google Ads API error: {', '.join(error_msgs)}") from ex
 
     except Exception as e:
-        # Print full traceback for debugging
+        # MODIFIED: Instead of raising an error that crashes the server,
+        # yield a JSON object with the error details for the frontend.
         print("=== AUGMENTATION ERROR TRACEBACK ===")
         print(traceback.format_exc())
-        raise RuntimeError(f"Augmentation failed: {e}") from e
+        error_detail = str(e)
+        if isinstance(e, GoogleAdsException):
+            error_msgs = [f"{err.error_code}: {err.message}" for err in e.failure.errors]
+            error_detail = f"Google Ads API error: {', '.join(error_msgs)}"
+
+        yield json.dumps({
+            'stage': 'Error',
+            'percent': 100,
+            'error': error_detail
+        })
