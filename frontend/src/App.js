@@ -456,10 +456,10 @@ function App() {
                           <td>{row.search_volume ?? ""}</td>
                           <td>{fmtMoney(row.high_bid)}</td>
                           <td>{fmtMoney(row.low_bid)}</td>
-                          <td>{fmtPct01(row.landing_page_relevancy)}</td>
-                          <td>{fmtPct01(row.overall_site_relevance)}</td>
-                          <td>{fmtPct100(row.ctr_score)}</td>
-                          <td>{fmtPct100(row.cvr_score)}</td>
+                          <td>{row.landing_page_relevancy}</td>
+                          <td>{row.overall_site_relevance}</td>
+                          <td>{row.ctr_score}</td>
+                          <td>{row.cvr_score}</td>
                           <td>{fmtMoney(row.cpc)}</td>
                           <td>{row.topsis_score !== undefined && row.topsis_score !== null && row.topsis_score !== "" ? Number(row.topsis_score).toFixed(3) : ""}</td>
                           <td>{row.topsis_rank ?? ""}</td>
