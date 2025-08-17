@@ -100,6 +100,27 @@ const LOCATION_OPTIONS = [
   "Canada",
 ];
 
+const fmtPct01 = (v) => {
+    if (v === undefined || v === null || v === "") return "";
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "";
+    return `${(n * 100).toFixed(1)}%`;
+  };
+
+  const fmtPct100 = (v) => {
+    if (v === undefined || v === null || v === "") return "";
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "";
+    return `${n.toFixed(0)}%`;
+  };
+
+  const fmtMoney = (v) => {
+    if (v === undefined || v === null || v === "") return "";
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "";
+    return `$${n.toFixed(2)}`;
+  };
+
 function App() {
   const [keywordSource, setKeywordSource] = useState('generate');
   const [formData, setFormData] = useState({
@@ -402,9 +423,27 @@ function App() {
                 <thead>
                   <tr>
                     {isAugmentedKeywords ? (
-                      <><th>Keyword</th><th>Search Volume</th><th>High Bid</th><th>Low Bid</th><th>Landing Page Relevancy</th><th>Overall Site Relevance</th><th>P Score</th><th>Confidence Level</th></>
-                    ) : (
-                      <><th>Keyword</th><th>Search Volume</th><th>Low Bid</th><th>High Bid</th><th>CVR</th><th>Cost</th></>
+                      <>
+                        <th>Keyword</th>
+                        <th>Search Volume</th>
+                        <th>High Bid</th>
+                        <th>Low Bid</th>
+                        <th>LP Relevancy</th>
+                        <th>Site Relevance</th>
+                        <th>CTR Score</th>
+                        <th>CVR Score</th>
+                        <th>CPC</th>
+                        <th>TOPSIS</th>
+                        <th>Rank</th>
+                      </>       ) : (
+                       <>
+                        <th>Keyword</th>
+                        <th>Search Volume</th>
+                        <th>Low Bid</th>
+                        <th>High Bid</th>
+                        <th>CVR</th>
+                        <th>Cost</th>
+                      </>
                     )}
                   </tr>
                 </thead>
@@ -412,16 +451,27 @@ function App() {
                   {keywords.map((row, rowIndex) => (
                     <tr key={rowIndex}>
                       {isAugmentedKeywords ? (
-                        <>
-                          <td className="bold">{row.Keyword || ""}</td><td>{row.search_volume ?? ""}</td><td>${row.high_bid ?? ""}</td><td>${row.low_bid ?? ""}</td>
-                          <td>{Number.isFinite(parseFloat(row.landing_page_relevancy)) ? `${(parseFloat(row.landing_page_relevancy) * 100).toFixed(1)}%` : ""}</td>
-                          <td>{Number.isFinite(parseFloat(row.overall_site_relevance)) ? `${(parseFloat(row.overall_site_relevance) * 100).toFixed(1)}%` : ""}</td>
-                          <td>{row.p_score ?? ""}</td><td>{row.confidence_level ?? ""}</td>
+                         <>
+                          <td className="bold">{row.Keyword || ""}</td>
+                          <td>{row.search_volume ?? ""}</td>
+                          <td>{fmtMoney(row.high_bid)}</td>
+                          <td>{fmtMoney(row.low_bid)}</td>
+                          <td>{fmtPct01(row.landing_page_relevancy)}</td>
+                          <td>{fmtPct01(row.overall_site_relevance)}</td>
+                          <td>{fmtPct100(row.ctr_score)}</td>
+                          <td>{fmtPct100(row.cvr_score)}</td>
+                          <td>{fmtMoney(row.cpc)}</td>
+                          <td>{row.topsis_score !== undefined && row.topsis_score !== null && row.topsis_score !== "" ? Number(row.topsis_score).toFixed(3) : ""}</td>
+                          <td>{row.topsis_rank ?? ""}</td>
                         </>
                       ) : (
-                        <>
-                          <td className="bold">{row.Keyword || ""}</td><td>{row.search_volume || ""}</td><td>${row.low_bid || ""}</td><td>${row.high_bid || ""}</td>
-                          <td>{(row.cvr * 100 || 0).toFixed(2)}%</td><td>${row.cost || ""}</td>
+                         <>
+                          <td className="bold">{row.Keyword || ""}</td>
+                          <td>{row.search_volume || ""}</td>
+                          <td>{fmtMoney(row.low_bid)}</td>
+                          <td>{fmtMoney(row.high_bid)}</td>
+                          <td>{((row.cvr ?? 0) * 100).toFixed(2)}%</td>
+                          <td>{fmtMoney(row.cost)}</td>
                         </>
                       )}
                     </tr>
@@ -449,7 +499,6 @@ function App() {
 }
 
 export default App;
-
 
 
 

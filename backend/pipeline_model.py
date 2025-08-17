@@ -48,7 +48,6 @@ except Exception:
     pass
 
 # ========= USER CONFIG =========
-
 MAX_BRAND_PAGES = int(os.getenv("MAX_BRAND_PAGES", "15"))
 CRAWL_DELAY     = float(os.getenv("CRAWL_DELAY", "0.35"))
 
@@ -69,8 +68,11 @@ ENC_BATCH   = int(os.getenv("ENC_BATCH", "32"))      # smaller = lower RAM
 Q_BLOCK     = int(os.getenv("Q_BLOCK", "128"))       # block sizes for blockwise cosine
 D_BLOCK     = int(os.getenv("D_BLOCK", "384"))
 MAX_WORKERS = int(os.getenv("MAX_WORKERS", "4"))     # LLM concurrency
-# ===================================================================
 
+TOPSIS_WEIGHTS_RAW = os.getenv(
+    "TOPSIS_WEIGHTS",
+    "search_volume=1,high_bid=1,low_bid=1,ctr_score=1,cvr_score=1,cost=1",
+)
 # HTTP session with small connection pool & retries (faster, robust)
 SESSION = requests.Session()
 try:
@@ -82,7 +84,7 @@ try:
 except Exception:
     pass
 
-HEADERS = {"User-Agent": "CVR-Feature-Builder/1.1 (+contact=you@example.com)"}
+HEADERS = {"User-Agent": "CTR-CVR-TOPSIS/2.0 (+contact=you@example.com)"}
 SKIP_EXTS = (".pdf",".jpg",".jpeg",".png",".gif",".webp",".svg",".ico",".css",".js",".zip",".gz",".mp4",".mov",".avi",".webm")
 REMOVABLE_TAGS = ("script","style","noscript","svg","form","aside","nav","footer","header")
 BOILERPLATE_RE = re.compile(r"(cookie|consent|subscribe|modal|banner|promo|newsletter|signup|footer|header|nav|menu)", re.I)
@@ -96,22 +98,46 @@ def canonical_url(u: str) -> str:
     if p.port and p.port not in (80, 443): netloc = f"{netloc}:{p.port}"
     return f"{p.scheme}://{netloc}{p.path or '/'}{('?'+p.query) if p.query else ''}"
 
+# ---------- URL normalization (NEW) ----------
+def ensure_url(u: str, default_scheme: str = "https") -> str:
+    """
+    Return a canonical absolute URL with scheme, or "" if invalid.
+    Accepts inputs like 'example.com/page' and upgrades to 'https://example.com/page'.
+    """
+    if not u or not isinstance(u, str):
+        return ""
+    u = u.strip()
+    p = urlparse(u)
+    if not p.scheme:
+        u = f"{default_scheme}://{u}"
+    # canonical_url() returns "" if scheme not http/https
+    return canonical_url(u) or ""
+
+
 def should_skip_url(u: str) -> bool:
     return any(urlparse(u).path.lower().endswith(ext) for ext in SKIP_EXTS)
+
 
 def same_domain(u: str, netloc: str) -> bool:
     return urlparse(u).netloc == netloc
 
+
 def load_html(u: str, timeout: float = 12.0) -> str:
+    # Hardened: normalize & validate URL
+    u = ensure_url(u)
+    if not u:
+        raise ValueError("load_html received an empty/invalid URL.")
     r = SESSION.get(u, headers=HEADERS, timeout=timeout, allow_redirects=True)
     r.raise_for_status()
-    if "text/html" not in r.headers.get("Content-Type","").lower(): return ""
+    if "text/html" not in r.headers.get("Content-Type","" ).lower(): return ""
     return r.text
+
 
 def _safe_join_classes(classes_attr: object) -> str:
     if isinstance(classes_attr, (list, tuple)): return " ".join(str(x) for x in classes_attr if isinstance(x, (str, bytes)))
     if isinstance(classes_attr, (str, bytes)): return str(classes_attr)
     return ""
+
 
 def clean_visible_text(html: str) -> str:
     soup = BeautifulSoup(html, "html.parser")
@@ -142,8 +168,12 @@ def extract_links(html: str, base_url: str) -> List[str]:
         if abs_url: out.append(abs_url)
     return out
 
+
 def crawl_domain(start_url: str, max_pages: int, delay: float, progress=None) -> List[str]:
-    start = canonical_url(start_url)
+    # Normalize the seed URL to avoid empty/missing-scheme issues
+    start = ensure_url(start_url)
+    if not start:
+        return []
     base = urlparse(start); netloc = base.netloc
     q, seen, texts = deque([start]), {start}, []
     while q and len(texts) < max_pages:
@@ -164,6 +194,7 @@ def crawl_domain(start_url: str, max_pages: int, delay: float, progress=None) ->
         if delay > 0: time.sleep(delay)
     return texts
 
+
 def chunk_text(text: str, chunk_tokens: int = CHUNK_TOKENS, overlap: int = CHUNK_OVERLAP) -> List[str]:
     toks = text.split()
     if len(toks) <= chunk_tokens: return [" ".join(toks)]
@@ -174,12 +205,14 @@ def chunk_text(text: str, chunk_tokens: int = CHUNK_TOKENS, overlap: int = CHUNK
         out.append(" ".join(piece))
     return out
 
+
 def dedup_chunks(chunks: List[str]) -> List[str]:
     seen, out = set(), []
     for ch in chunks:
         h = hashlib.sha1(re.sub(r"\s+"," ", ch.lower()).encode()).hexdigest()
         if h not in seen: seen.add(h); out.append(ch)
     return out
+
 
 def build_corpus_chunks(pages_text: List[str]) -> List[str]:
     chunks: List[str] = []
@@ -188,6 +221,7 @@ def build_corpus_chunks(pages_text: List[str]) -> List[str]:
             if len(ch.split()) >= MIN_CHUNK_LEN:
                 chunks.append(ch)
     return dedup_chunks(chunks)
+
 
 def embed_chunks(model: SentenceTransformer, chunks: List[str]):
     if not chunks: return None
@@ -238,55 +272,38 @@ def blockwise_max_cosine_with_index(q_emb: torch.Tensor, d_emb: torch.Tensor,
 
     return max_vals, argmax_idx
 
-# ---------- Prompt (no "Analysis:" in required output) ----------
-USER_PROMPT_TEMPLATE = """You are an expert digital marketing analyst with 10+ years of experience in PPC campaign optimization and conversion rate prediction. Your task is to predict the conversion rate potential for keywords based on search marketing data.
+# ---------- Prompt Templates ----------
+CTR_PROMPT_TEMPLATE = """You are a senior PPC analyst. Predict the *click-through rate potential* (CTR Score: 0-100) for the keyword **based ONLY on the keyword text and market signals** below.
 
-**TASK:** Analyze the given keyword and predict its conversion rate score on a scale of 0-100, where:
-- 0-20: Very Low conversion potential (informational, non-commercial)
-- 21-40: Low conversion potential (some commercial intent, high competition)
-- 41-60: Medium conversion potential (clear commercial intent, moderate competition)
-- 61-80: High conversion potential (strong buyer intent, good market conditions)
-- 81-100: Very High conversion potential (transactional keywords, optimal conditions)
+Do NOT use any landing page or site content. Consider:
+- Commercial intent cues in the keyword (buy/price/best/review/near me/etc.)
+- Specificity & long-tail vs generic
+- Search volume vs likely competition (proxied by bids)
+- Likely ad relevance & SERP CTR patterns for such keywords
 
-**ANALYSIS FRAMEWORK (do not echo this section):**
-- Commercial intent signals (buy, price, best, review, comparison, etc.)
-- Search volume vs competition
-- Keyword specificity/long-tail
-- Bid price signals
-- User journey stage (awareness/consideration/decision)
+Provide output EXACTLY in this format (nothing else):
+CTR Score: [Number 0-100]
+Confidence: [Low/Medium/High] ([Percentage]%)
+Reasoning: [Concise rationale]
 
-**EXAMPLES (format for output shown below, no 'Analysis:' line):**
+Keyword: "{keyword}"
+Search Volume: {search_volume}
+High Bid: ${high_bid}
+Low Bid: ${low_bid}
+"""
 
-Keyword: "buy nike running shoes size 10"
-Search Volume: 2,400 | High Bid: $1.85 | Low Bid: $0.95
-CVR Score: 78
-Confidence: High (85%)
-Reasoning: Direct purchase intent and specific size indicate transactional behavior; competitive but reasonable bids support high conversion potential.
+CVR_PROMPT_TEMPLATE = """You are an expert conversion-rate optimizer. Predict the *conversion rate potential* (CVR Score: 0-100) for the keyword **based on the destination site's relevance and offer quality**.
 
----
-Keyword: "how to tie running shoes"
-Search Volume: 18,100 | High Bid: $0.45 | Low Bid: $0.15
-CVR Score: 12
-Confidence: High (90%)
-Reasoning: Purely informational; minimal commercial intent and low bids imply very low conversion likelihood.
+Use the snippets & relevancy signals below to judge if a user who clicks is likely to convert:
+- LP Relevancy (0–1) and Site Relevancy (0–1)
+- Landing Page snippet and best-matching Brand Site snippet
+- Consider value prop clarity, product-service fit, trust signals, pricing cues, and friction
 
----
-Keyword: "best CRM software for small business"
-Search Volume: 6,200 | High Bid: $12.50 | Low Bid: $4.20
-CVR Score: 71
-Confidence: High (88%)
-Reasoning: Comparison intent near decision stage; high-value B2B market with premium bids indicates strong conversion potential.
+Provide output EXACTLY in this format (nothing else):
+CVR Score: [Number 0-100]
+Confidence: [Low/Medium/High] ([Percentage]%)
+Reasoning: [Concise rationale tied to site relevance]
 
----
-
-**CONTEXT (do not repeat verbatim in your answer):**
-Landing Page (trimmed):
-\"\"\"{landing_text}\"\"\"
-
-Brand Site (relevant snippet):
-\"\"\"{brand_snip}\"\"\"
-
-**YOUR ANALYSIS:**
 Keyword: "{keyword}"
 Search Volume: {search_volume}
 High Bid: ${high_bid}
@@ -294,13 +311,25 @@ Low Bid: ${low_bid}
 LP Relevancy (0–1): {lp_rel:.2f}
 Overall Site Relevancy (0–1): {site_rel:.2f}
 
-Provide your output in this exact format (nothing else):
-CVR Score: [Number 0-100]
-Confidence: [Low/Medium/High] ([Percentage]%)
-Reasoning: [Concise explanation of key factors driving the score]
+Landing Page (trimmed):
+\"\"\"{landing_text}\"\"\"
+
+Brand Site (best snippet):
+\"\"\"{brand_snip}\"\"\"
 """
 
-def build_prompt_for_llm(
+
+# ---------- Prompt Builders ----------
+def build_ctr_prompt(keyword: str, sv: float, hb: float, lb: float) -> str:
+    return CTR_PROMPT_TEMPLATE.format(
+        keyword=keyword,
+        search_volume=int(sv) if float(sv).is_integer() else sv,
+        high_bid=f"{hb:.2f}",
+        low_bid=f"{lb:.2f}",
+    )
+
+
+def build_cvr_prompt(
     keyword: str,
     sv: float,
     hb: float,
@@ -315,16 +344,16 @@ def build_prompt_for_llm(
     except Exception: lp_rel = 0.0
     try: site_rel = 0.0 if site_rel is None or np.isnan(site_rel) else float(site_rel)
     except Exception: site_rel = 0.0
-    return USER_PROMPT_TEMPLATE.format(
+    return CVR_PROMPT_TEMPLATE.format(
         keyword=keyword,
         search_volume=int(sv) if float(sv).is_integer() else sv,
         high_bid=f"{hb:.2f}",
         low_bid=f"{lb:.2f}",
-        lp_rel=lp_rel, site_rel=site_rel,
+        lp_rel=lp_rel,
+        site_rel=site_rel,
         landing_text=landing_text_trim,
         brand_snip=brand_snip[:BRAND_SNIP_MAX],
     )
-
 # ---------- LLM calls & parsing ----------
 def call_openai_text(prompt: str) -> Optional[str]:
     if not OPENAI_API_KEY: return None
@@ -339,7 +368,7 @@ def call_openai_text(prompt: str) -> Optional[str]:
         try:
             import openai  # 0.x
             openai.api_key = OPENAI_API_KEY
-            resp = openai.ChatCompletion.create(
+            resp = openai.ChatCompletion.create( # type: ignore
                 model=OPENAI_MODEL, messages=[{"role":"user","content":prompt}], temperature=0
             )
             return resp["choices"][0]["message"]["content"].strip()
@@ -364,13 +393,15 @@ def call_claude_text(prompt: str) -> Optional[str]:
         return None
 
 CVR_RE       = re.compile(r"CVR\s*Score:\s*([0-9]{1,3})\b", re.I)
+CTR_RE       = re.compile(r"CTR\s*Score:\s*([0-9]{1,3})\b", re.I)
 CONF_RE      = re.compile(r"Confidence:\s*(Low|Medium|High)\s*\(\s*([0-9]{1,3})\s*%\s*\)", re.I)
 CONF_WORD_RE = re.compile(r"Confidence:\s*(Low|Medium|High)\b", re.I)
 REASON_RE    = re.compile(r"Reasoning:\s*(.+)", re.I | re.S)
 
-def parse_cvr_score(text: Optional[str]) -> Optional[int]:
+def parse_numeric_score(text: Optional[str], kind: str) -> Optional[int]:
     if not text: return None
-    m = CVR_RE.search(text)
+    pat = CTR_RE if kind.lower() == "ctr" else CVR_RE
+    m = pat.search(text)
     return max(0, min(100, int(m.group(1)))) if m else None
 
 def parse_confidence(text: Optional[str]) -> Tuple[Optional[str], Optional[int]]:
@@ -385,13 +416,16 @@ def parse_reasoning(text: Optional[str]) -> Optional[str]:
     m = REASON_RE.search(text)
     return m.group(1).strip() if m else None
 
+
 def _level_to_score(level: Optional[str]) -> Optional[int]:
     if not level: return None
     t = level.strip().lower()
     return 85 if t == "high" else 66 if t == "medium" else 33 if t == "low" else None
 
+
 def _pct_to_level(pct: int) -> str:
     return "High" if pct >= 75 else "Medium" if pct >= 50 else "Low"
+
 
 def combine_confidence(gpt_level: Optional[str], gpt_pct: Optional[int],
                        cla_level: Optional[str], cla_pct: Optional[int]) -> Optional[str]:
@@ -401,15 +435,25 @@ def combine_confidence(gpt_level: Optional[str], gpt_pct: Optional[int],
     if scores: return _pct_to_level(int(round(sum(scores)/len(scores))))
     return None
 
-def combine_reasoning(gpt_reason: Optional[str], cla_reason: Optional[str]) -> Optional[str]:
-    cands = [r for r in (gpt_reason, cla_reason) if r]
+
+def combine_reasoning(*reasons: Optional[str]) -> Optional[str]:
+    cands = [r for r in reasons if r]
     return (max(cands, key=lambda s: len(s.strip()))[:1000].strip() if cands else None)
+
+
+def clean_reasoning(text: str, keyword: str) -> str:
+    """Remove redundant keyword prefix from reasoning."""
+    pattern = rf'^\s*The keyword\s+"?{re.escape(keyword)}"?\s*'
+    return re.sub(pattern, "", text, flags=re.IGNORECASE).strip()
+
 
 # ---------- Pipeline ----------
 import json
 import time
 
-def run_pipeline_model(df: pd.DataFrame, brand_url: str, landing_url: str) -> pd.DataFrame:
+from typing import Generator, Any, Union
+
+def run_pipeline_model(df: pd.DataFrame, brand_url: str, landing_url: str) -> Generator[str, Any, pd.DataFrame]:
     """
     Run the pipeline model on input DataFrame with brand and landing URLs.
     
@@ -418,6 +462,9 @@ def run_pipeline_model(df: pd.DataFrame, brand_url: str, landing_url: str) -> pd
         brand_url: Brand website URL for site crawling
         landing_url: Landing page URL for relevancy scoring
     
+    Yields:
+        Progress updates as JSON strings
+        
     Returns:
         DataFrame with enriched columns
     """
@@ -428,6 +475,14 @@ def run_pipeline_model(df: pd.DataFrame, brand_url: str, landing_url: str) -> pd
     for c in required:
         if c not in df.columns:
             raise ValueError(f"Input CSV missing required column: {c}")
+
+    # NEW: Normalize & validate URLs up-front to avoid MissingSchema
+    brand_url   = ensure_url(brand_url)
+    landing_url = ensure_url(landing_url or brand_url)
+    if not brand_url:
+        raise ValueError("brand_url is required and cannot be empty.")
+    if not landing_url:
+        raise ValueError("landing_url is required (or default it to brand_url).")
 
     # Fetch & embed landing page once
     print("Fetching landing page…")
@@ -490,7 +545,7 @@ def run_pipeline_model(df: pd.DataFrame, brand_url: str, landing_url: str) -> pd
 
     # ---------- LLM scoring (parallel across rows) ----------
     print("Scoring with LLMs…")
-    def score_one(i_row: int) -> Tuple[int, Optional[int], Optional[str], Optional[str]]:
+    def score_one(i_row: int) -> Tuple[int, Optional[int], Optional[int], Optional[str], Optional[str]]:
         row = df.iloc[i_row]
         kw = str(row["Keyword"])
         sv = float(row["search_volume"]) if pd.notnull(row["search_volume"]) else 0.0
@@ -501,31 +556,40 @@ def run_pipeline_model(df: pd.DataFrame, brand_url: str, landing_url: str) -> pd
         lp_rel   = float(row["landing_page_relevancy"]) if pd.notnull(row["landing_page_relevancy"]) else 0.0
         site_rel = float(row["overall_site_relevance"]) if pd.notnull(row["overall_site_relevance"]) else 0.0
 
-        prompt = build_prompt_for_llm(kw, sv, hb, lb, landing_text_trim, brand_snip, lp_rel, site_rel)
+        ctr_prompt = build_ctr_prompt(kw, sv, hb, lb)
+        cvr_prompt = build_cvr_prompt(kw, sv, hb, lb, landing_text_trim, brand_snip, lp_rel, site_rel)
 
-        # Note: both model calls are I/O-bound; overall concurrency is controlled by the outer pool
-        gpt_text = call_openai_text(prompt)
-        cla_text = call_claude_text(prompt)
+        # Two prompts x (GPT & Claude)
+        gpt_ctr = call_openai_text(ctr_prompt)
+        cla_ctr = call_claude_text(ctr_prompt)
+        gpt_cvr = call_openai_text(cvr_prompt)
+        cla_cvr = call_claude_text(cvr_prompt)
 
-        gpt_cvr = parse_cvr_score(gpt_text)
-        cla_cvr = parse_cvr_score(cla_text)
+        # Parse
+        ctr_vals = [parse_numeric_score(txt, "ctr") for txt in (gpt_ctr, cla_ctr)]
+        cvr_vals = [parse_numeric_score(txt, "cvr") for txt in (gpt_cvr, cla_cvr)]
+        ctr_vals = [v for v in ctr_vals if isinstance(v, int)]
+        cvr_vals = [v for v in cvr_vals if isinstance(v, int)]
 
-        gpt_lvl, gpt_pct = parse_confidence(gpt_text)
-        cla_lvl, cla_pct = parse_confidence(cla_text)
-        merged_level = combine_confidence(gpt_lvl, gpt_pct, cla_lvl, cla_pct)
+        ctr_score = int(round(sum(ctr_vals)/len(ctr_vals))) if ctr_vals else None
+        cvr_score = int(round(sum(cvr_vals)/len(cvr_vals))) if cvr_vals else None
 
-        merged_reason = combine_reasoning(parse_reasoning(gpt_text), parse_reasoning(cla_text))
+        # Reasoning: prefer CVR reasoning to be site-linked; still keep CTR reasoning separately
+        ctr_reason = combine_reasoning(parse_reasoning(gpt_ctr), parse_reasoning(cla_ctr))
+        cvr_reason = combine_reasoning(parse_reasoning(gpt_cvr), parse_reasoning(cla_cvr))
 
-        scores = [s for s in (gpt_cvr, cla_cvr) if isinstance(s, int)]
-        p_score = int(round(sum(scores)/len(scores))) if scores else None
+        if ctr_reason: ctr_reason = clean_reasoning(ctr_reason, kw)
+        if cvr_reason: cvr_reason = clean_reasoning(cvr_reason, kw)
 
         time.sleep(0.02)  # tiny backoff
-        return i_row, p_score, merged_level, (merged_reason[:2000].strip() if merged_reason else None)
+        return i_row, ctr_score, cvr_score, ctr_reason[:2000].strip() if ctr_reason else None, cvr_reason[:2000].strip() if cvr_reason else None
+
     
     total_keywords = len(df)
-    p_scores = [None] * len(df)
-    conf_lvls = [None] * len(df)
-    reasons   = [None] * len(df)
+    ctr_scores: List[Optional[int]] = [None] * len(df)
+    cvr_scores: List[Optional[int]] = [None] * len(df)
+    ctr_reasons: List[Optional[str]] = [None] * len(df)
+    cvr_reasons: List[Optional[str]] = [None] * len(df)
 
     if not OPENAI_API_KEY and not ANTHROPIC_API_KEY:
         print("⚠️ Neither OPENAI_API_KEY nor ANTHROPIC_API_KEY is set. p_score/confidence/reasoning will be empty.")
@@ -535,8 +599,11 @@ def run_pipeline_model(df: pd.DataFrame, brand_url: str, landing_url: str) -> pd
             futures = [ex.submit(score_one, i) for i in range(len(df))]
             processed_count = 0
             for fut in as_completed(futures):
-                i_row, p_score, lvl, reason = fut.result()
-                p_scores[i_row], conf_lvls[i_row], reasons[i_row] = p_score, lvl, reason
+                i_row, ctr_score, cvr_score, ctr_reason, cvr_reason = fut.result()
+                ctr_scores[i_row] = ctr_score
+                cvr_scores[i_row] = cvr_score
+                ctr_reasons[i_row] = ctr_reason
+                cvr_reasons[i_row] = cvr_reason
                 processed_count += 1
                 
                 # Calculate percentage within the 40% to 95% range for this stage
@@ -548,24 +615,119 @@ def run_pipeline_model(df: pd.DataFrame, brand_url: str, landing_url: str) -> pd
                 })
 
     # Attach columns
-    yield json.dumps({'stage': '4/5: Extracting predicted scores...', 'percent': 95})
-    df["p_score"]          = p_scores
-    df["confidence_level"] = conf_lvls
-    df["reasoning"]        = reasons
-    time.sleep(1) # Simulate final data assembly
+    df["ctr_score"] = ctr_scores
+    df["cvr_score"] = cvr_scores
+    df["reasoning_ctr"] = ctr_reasons
+    df["reasoning_cvr"] = cvr_reasons
 
-    # Stage 5: Almost Complete
-    yield json.dumps({'stage': '5/5: Almost complete...', 'percent': 99})
-    # Save
-    out_cols = [
-        "Keyword","search_volume","high_bid","low_bid",
-        "landing_page_relevancy","overall_site_relevance","p_score",
-        "confidence_level","reasoning"
+
+    # Fallback fill if some scores missing
+    if df["ctr_score"].isna().any():
+        df["ctr_score"] = df["ctr_score"].fillna(df["ctr_score"].median())
+    if df["cvr_score"].isna().any():
+        df["cvr_score"] = df["cvr_score"].fillna(df["cvr_score"].median())
+
+    df["ctr_score"] = df["ctr_score"].astype(float).round(0).astype(int)
+    df["cvr_score"] = df["cvr_score"].astype(float).round(0).astype(int)
+
+    # Round bids
+    df["high_bid"] = df["high_bid"].astype(float).round(2)
+    df["low_bid"]  = df["low_bid"].astype(float).round(2)
+
+     # Estimated CPC & Cost if not present
+    if "cost" not in df.columns:
+        est_cpc = df["high_bid"].fillna(0)
+        clicks  = df["search_volume"].astype(float).fillna(0) * (df["ctr_score"].astype(float)/100.0)
+        df["estimated_cpc"] = est_cpc.round(2)
+        df["estimated_cost"] = (est_cpc * clicks).round(2)
+        cost_col = "estimated_cost"
+    else:
+        cost_col = "cost"
+    
+        # ---------- TOPSIS (custom columns) ----------
+    # Only use the specified columns for TOPSIS
+    topsis_cols = [
+        "search_volume",
+        "high_bid",
+        "landing_page_relevancy",
+        "overall_site_relevance",
+        "ctr_score",
+        "cvr_score",
     ]
-    final_df = df.reindex(columns=out_cols, fill_value=None)
-    time.sleep(0.5)
+    # Ensure all columns exist and are float
+    for col in topsis_cols:
+        if col not in df.columns:
+            raise ValueError(f"Missing required column for TOPSIS: {col}")
+        df[col] = df[col].astype(float)
 
-    # Final Event: Completion with Data
-    return final_df
+    # Custom TOPSIS: treat search_volume, landing_page_relevancy, overall_site_relevance, ctr_score, cvr_score as benefit; high_bid as cost
+    benefit_cols = ["search_volume", "landing_page_relevancy", "overall_site_relevance", "ctr_score", "cvr_score"]
+    cost_cols = ["high_bid"]
+    crit_cols = benefit_cols + cost_cols
+
+    # Build decision matrix
+    X = df[crit_cols].astype(float).copy()
+    X = X.fillna(X.median(numeric_only=True))
+
+    # Normalize columns (vector norm)
+    denom = np.sqrt((X**2).sum(axis=0))
+    denom[denom == 0] = 1.0
+    Xn = pd.DataFrame(np.array(X) / np.array(denom), columns=X.columns, index=X.index)
+
+    # Equal weights
+    Xw = Xn  # all weights = 1
+
+    # Ideal best/worst (use DataFrame column selection)
+    best = pd.Series(dtype=float)
+    worst = pd.Series(dtype=float)
+    
+    for col in benefit_cols:
+        best[col] = Xw[col].max(skipna=True)
+        worst[col] = Xw[col].min(skipna=True)
+    for col in cost_cols:
+        best[col] = Xw[col].min(skipna=True)  # lower is better for cost
+        worst[col] = Xw[col].max(skipna=True)
+
+    # Calculate distances
+    best_vec = pd.Series(best)
+    worst_vec = pd.Series(worst)
+    d_plus = np.sqrt(((Xw - best_vec) ** 2).sum(axis=1))
+    d_minus = np.sqrt(((Xw - worst_vec) ** 2).sum(axis=1))
+    score = d_minus / (d_plus + d_minus + 1e-12)
+    score_series = pd.Series(score, index=df.index)
+    rank = score_series.rank(ascending=False, method='min').astype(int)
+    df["topsis_score"] = score.round(4)
+    df["topsis_rank"] = rank
+
+    # Add cpc column as a copy of high_bid
+    df["cpc"] = df["high_bid"]
+
+    # Remove cost column if present
+    if "cost" in df.columns:
+        df = df.drop(columns=["cost"])
+
+
+    out_cols = [
+            "Keyword",
+            "search_volume",
+            "high_bid",
+            "low_bid",
+            "cpc",
+            "landing_page_relevancy",
+            "overall_site_relevance",
+            "ctr_score",
+            "cvr_score",
+            "topsis_score",
+            "topsis_rank",
+            "reasoning_ctr",
+            "reasoning_cvr",
+        ]
+    df_out = df[out_cols]
+
+    # Sort by topsis_score descending (do this LAST, before returning)
+    df_out = df_out.sort_values(by="topsis_score", ascending=False).reset_index(drop=True)
+
+    yield json.dumps({'stage': 'Completed Dataframe generation', 'percent': 100})
+    return df_out
 # Legacy main function removed - use run_pipeline_model() function instead
 # This module is now designed to be imported and used as a library

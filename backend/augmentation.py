@@ -190,6 +190,7 @@ def run_augmentation(
         yield json.dumps({'stage': '8/9: Starting deep enrichment pipeline...', 'percent': 40})
         try:
             enriched_df = yield from run_pipeline_model(relevant_df, brand_url, landing_url)
+            print(enriched_df.head(10))  # Show first 10 rows for debugging
             if enriched_df.empty:
                 raise RuntimeError("Model failed to generate augmented keywords")
             yield json.dumps({'stage': '9/9: Finalizing results...', 'percent': 99})
