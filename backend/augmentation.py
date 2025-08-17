@@ -76,6 +76,8 @@ import pandas as pd
 from google.ads.googleads.client import GoogleAdsClient
 from google.ads.googleads.errors import GoogleAdsException
 
+# In augmentation.py
+
 def run_augmentation(
     historical_csv_path,
     brand_url,
@@ -87,136 +89,82 @@ def run_augmentation(
     location_id: int = 2356,
 ):
     try:
+        # ... (The beginning of the function is the same)
         yield json.dumps({'stage': '1/9: Initializing augmentation...', 'percent': 0})
-        # 1️⃣ Check if historical CSV exists
         if not os.path.exists(historical_csv_path):
             raise FileNotFoundError(f"Historical keyword CSV not found: {historical_csv_path}")
-
-        # 2️⃣ Load historical keywords
-        K_h = pd.read_csv(historical_csv_path)
-        if K_h.empty or "cvr" not in K_h.columns or "Keyword" not in K_h.columns:
-            # Return empty DF if structure is not usable
-            yield json.dumps({'stage': 'Complete', 'percent': 100, 'data': pd.DataFrame().to_csv(index=False)})
-            return pd.DataFrame()
-
-        # 3️⃣ Get top N keywords by CVR
-        yield json.dumps({'stage': '2/9: Analyzing historical keywords...', 'percent': 5})
-        top_keywords = (
-            K_h[K_h["cvr"] >= 0]
-            .sort_values("cvr", ascending=False)
-            .head(top_n)["Keyword"]
-            .dropna()
-            .tolist()
-        )
-        if not top_keywords:
-            # Return empty if no seeds are available
-            yield json.dumps({'stage': 'Complete', 'percent': 100, 'data': pd.DataFrame().to_csv(index=False)})
-            return pd.DataFrame()
-
-        # 4️⃣ Load Google Ads Client
-        config_path = "google-ads.yaml"
-        if not os.path.exists(config_path):
-            raise FileNotFoundError(f"Google Ads config file missing: {config_path}")
-        try:
-            client = GoogleAdsClient.load_from_storage(config_path)
-            yield json.dumps({'stage': '3/9: Generating seed keywords from Google...', 'percent': 10})
-        except Exception as e:
-            raise RuntimeError(f"Failed to load Google Ads Client: {e}")
-
-        # 5️⃣ Handle competitor URL and generate seed keywords
-        competitor_dfs = []
-        if competitors and competitors.strip():
-            competitor_url = competitors.strip()
-            try:
-                # Combined keyword + URL approach
-                seed_df = seed_keywords_from_planner(
-                    client,
-                    customer_id,
-                    location_id,
-                    seeds=top_keywords,
-                    url=competitor_url,
-                    login_customer_id=login_customer_id
-                )
-            except Exception:
-                # Fallback to keyword seed only if competitor URL fails
-                seed_df = seed_keywords_from_planner(
-                    client,
-                    customer_id,
-                    location_id,
-                    seeds=top_keywords,
-                    login_customer_id=login_customer_id
-                )
+        
+        if os.path.getsize(historical_csv_path) > 0:
+            K_h = pd.read_csv(historical_csv_path)
         else:
-            # No competitor provided → keyword seed only
-            seed_df = seed_keywords_from_planner(
-                client,
-                customer_id,
-                location_id,
-                seeds=top_keywords,
-                login_customer_id=login_customer_id
-            )
+            # If the file is empty, create an empty DataFrame manually
+            K_h = pd.DataFrame()
 
-        # 6️⃣ Use seed results (no merging needed for single competitor)
+        seeds = []
+
+        if not K_h.empty and "cvr" in K_h.columns and "Keyword" in K_h.columns:
+            yield json.dumps({'stage': '2/9: Analyzing historical keywords...', 'percent': 5})
+            top_keywords = K_h[K_h["cvr"] >= 0].sort_values("cvr", ascending=False).head(top_n)["Keyword"].dropna().tolist()
+            if top_keywords:
+                seeds = top_keywords
+        
+        if not seeds:
+            yield json.dumps({'stage': '2/9: No historical data found, preparing URL for seeds...', 'percent': 5})
+        
+        client = GoogleAdsClient.load_from_storage("google-ads.yaml")
+        yield json.dumps({'stage': '3/9: Generating seed keywords from Google...', 'percent': 10})
+        
+        competitor_url = competitors.strip() if competitors else None
+        url_for_seeding = competitor_url if seeds else brand_url
+
+        seed_df = seed_keywords_from_planner(client, customer_id, location_id, seeds=seeds, url=url_for_seeding, login_customer_id=login_customer_id)
+
         all_ideas_df = seed_df
         yield json.dumps({'stage': '4/9: Received keyword ideas...', 'percent': 20})
         if all_ideas_df.empty:
             yield json.dumps({'stage': 'Complete', 'percent': 100, 'data': pd.DataFrame().to_csv(index=False)})
-            return pd.DataFrame()
-
-        # 7️⃣ Filter keywords by volume & bid
+            return
+        
         yield json.dumps({'stage': '5/9: Filtering keywords by volume & bid...', 'percent': 25})
         filtered_df = filter_keywords(all_ideas_df, min_volume=1000, max_high_bid=2)
         if filtered_df.empty:
             yield json.dumps({'stage': 'Complete', 'percent': 100, 'data': pd.DataFrame().to_csv(index=False)})
-            return pd.DataFrame()
+            return
+        
+        yield json.dumps({'stage': '6/9: Fetching brand website content...', 'percent': 30})
+        site_content = get_site_content(brand_url)[:5000]
 
-        # 8️⃣ Get site content (limit to avoid huge embeddings)
-        try:
-            yield json.dumps({'stage': '6/9: Fetching brand website content...', 'percent': 30})
-            site_content = get_site_content(brand_url)
-            if len(site_content) > 5000:
-                site_content = site_content[:5000]  # truncate
-        except Exception:
-            # If we cannot fetch site content, return empty so frontend can show message
-            return pd.DataFrame()
-
-        # 9️⃣ Check relevancy
         yield json.dumps({'stage': '7/9: Analyzing keyword relevancy...', 'percent': 35})
         relevant_df = check_relevancy(filtered_df, site_content)
         if relevant_df.empty:
-            return pd.DataFrame()
+            yield json.dumps({'stage': 'Complete', 'percent': 100, 'data': pd.DataFrame().to_csv(index=False)})
+            return
 
-        # 🔟 Run pipeline model to enrich keywords
         yield json.dumps({'stage': '8/9: Starting deep enrichment pipeline...', 'percent': 40})
-        try:
-            enriched_df = yield from run_pipeline_model(relevant_df, brand_url, landing_url)
-            print(enriched_df.head(10))  # Show first 10 rows for debugging
-            if enriched_df.empty:
-                raise RuntimeError("Model failed to generate augmented keywords")
-            yield json.dumps({'stage': '9/9: Finalizing results...', 'percent': 99})
-            yield json.dumps({
+        
+        # This is now wrapped in the main try/except block
+        enriched_df = yield from run_pipeline_model(relevant_df, brand_url, landing_url)
+
+        if enriched_df.empty:
+            # This is not a crash, but we should inform the user.
+            yield json.dumps({'stage': 'Error', 'percent': 100, 'error': 'The model did not generate any enriched keywords from the seeds.'})
+            return
+
+        yield json.dumps({'stage': '9/9: Finalizing results...', 'percent': 99})
+        yield json.dumps({
             'stage': 'Complete',
             'percent': 100,
             'data': enriched_df.to_csv(index=False)
         })
-        except Exception as e:
-            raise RuntimeError(f"Pipeline model failed: {e}")
-
-    except GoogleAdsException as ex:
-        # Capture Google Ads-specific errors
-        error_msgs = [f"{err.error_code}: {err.message}" for err in ex.failure.errors]
-        raise RuntimeError(f"Google Ads API error: {', '.join(error_msgs)}") from ex
 
     except Exception as e:
-        # MODIFIED: Instead of raising an error that crashes the server,
-        # yield a JSON object with the error details for the frontend.
+        # This single block now catches ALL errors and reports them gracefully.
         print("=== AUGMENTATION ERROR TRACEBACK ===")
         print(traceback.format_exc())
         error_detail = str(e)
         if isinstance(e, GoogleAdsException):
             error_msgs = [f"{err.error_code}: {err.message}" for err in e.failure.errors]
             error_detail = f"Google Ads API error: {', '.join(error_msgs)}"
-
         yield json.dumps({
             'stage': 'Error',
             'percent': 100,

@@ -103,8 +103,6 @@ async def get_augmented_keywords(
     temp_path = f"temp_{google_ads_client_id}.csv"
     try:
         content = await historical_file.read()
-        if not content:
-            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
         with open(temp_path, "wb") as buffer:
             buffer.write(content)
         return JSONResponse(
@@ -113,81 +111,7 @@ async def get_augmented_keywords(
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save file: {str(e)}")
-    # Validate and map service location
-    # temp_path = f"temp_{google_ads_client_id}.csv"
-    
-    # try:
-    #     # Save uploaded file
-    #     with open(temp_path, "wb") as buffer:
-    #         buffer.write(await historical_file.read())
-
-    #     # Run augmentation with pipeline model integration
-    #     augmented_df = run_augmentation(
-    #         historical_csv_path=temp_path,
-    #         brand_url=brand_website,
-    #         landing_url=brand_landing_page_url,
-    #         customer_id=google_ads_client_id,
-    #         login_customer_id=login_customer_id,
-    #         top_n=n,
-    #         competitors=competitors,
-    #         location_id=location_id,
-    #     )
-
-    #     # Check if DataFrame is empty
-    #     if augmented_df.empty:
-    #         raise HTTPException(status_code=400, detail="No relevant keywords found after augmentation")
-
-    #     # Sort by search_volume descending for top 10 display
-    #     augmented_df_sorted = augmented_df.sort_values("search_volume", ascending=False)
-        
-    #     # Get top 10 keywords for frontend display
-    #     top_10_df = augmented_df_sorted.head(10)
-        
-    #     # Convert top 10 to list of dictionaries for JSON response
-    #     top_10_data = top_10_df.to_dict('records')
-
-    #     # Create CSV for download
-    #     output = StringIO()
-    #     augmented_df_sorted.to_csv(output, index=False)
-    #     output.seek(0)
-
-    #     # Return both CSV download and top 10 data
-    #     return StreamingResponse(
-    #         output,
-    #         media_type="text/csv",
-    #         headers={
-    #             "Content-Disposition": f"attachment; filename=augmented_keyword_{google_ads_client_id}.csv",
-    #             "X-Top-10-Data": str(top_10_data)  # Pass top 10 data in header
-    #         }
-    #     )
-
-    # except FileNotFoundError as e:
-    #     error_msg = str(e)
-    #     if "Historical keyword CSV not found" in error_msg:
-    #         raise HTTPException(status_code=400, detail=error_msg)
-    #     elif "Google Ads config file missing" in error_msg:
-    #         raise HTTPException(status_code=400, detail=error_msg)
-    #     else:
-    #         raise HTTPException(status_code=400, detail=error_msg)
-    
-    # except RuntimeError as e:
-    #     error_msg = str(e)
-    #     if "No relevant keywords found after augmentation" in error_msg:
-    #         raise HTTPException(status_code=400, detail=error_msg)
-    #     elif "Model failed to generate augmented keywords" in error_msg:
-    #         raise HTTPException(status_code=400, detail=error_msg)
-    #     else:
-    #         raise HTTPException(status_code=500, detail=error_msg)
-
-    # except Exception as e:
-    #     error_trace = traceback.format_exc()
-    #     print("\n--- AUGMENTATION ERROR ---\n", error_trace)
-    #     raise HTTPException(status_code=500, detail=f"Augmentation failed: {str(e)}")
-
-    # finally:
-    #     # Cleanup temp file
-    #     if os.path.exists(temp_path):
-    #         os.remove(temp_path)
+ 
 
 @app.get("/get-augmented-keywords-stream")
 async def stream_augmented_keywords(

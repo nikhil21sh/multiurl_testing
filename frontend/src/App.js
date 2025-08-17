@@ -138,6 +138,7 @@ function App() {
     n: 10,
     login_customer_id: "",
   });
+  const [useHistoricalData, setUseHistoricalData] = useState(true);
   const [historicalFile, setHistoricalFile] = useState(null);
   const [keywords, setKeywords] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -247,101 +248,132 @@ function App() {
     }
   };
 
-    const handleGetAugmentedKeywords = async () => {
-    setError("");
-    setProcessCompleted(false);
-    let fileToAugment = historicalFile;
-    setIsAugmenting(true);
-    setKeywords([]);
-    setProgressPercent(0);
-    setProgressStatus("Initializing process...");
-    // Step 1: Check if we need to generate the historical file first
-    if (keywordSource === 'generate') {
-      try {
-        // This is a simplified version of your 'sendKeywordsRequest'
-        setProgressStatus("Generating historical keywords...");
-        setProgressPercent(10);
-        const fd = new FormData();
-        fd.append("brand_website", formData.brand_website);
-        fd.append("brand_landing_page_url", formData.brand_landing_page_url);
-        fd.append("google_ads_client_id", formData.google_ads_client_id);
-        fd.append("service_locations", formData.service_locations);
-        fd.append("search_volume", String(formData.search_volume));
-        fd.append("cvr", String(formData.cvr));
-        fd.append("cost", String(formData.cost));
-        fd.append("high_bid", String(formData.high_bid));
-        fd.append("start_date", formData.start_date || "");
-        fd.append("end_date", formData.end_date || "");
-        
-        const response = await axios.post(process.env.REACT_APP_BACKEND_URL + "get-keywords", fd, {
-          responseType: "blob",
-        });
-        fileToAugment = response.data; // Use the generated blob as the file to augment
-      } catch (err) {
-        setError("Failed to generate historical keywords. Please check parameters and try again.");
+  const handleGetAugmentedKeywords = async () => {
+      // --- Initial Setup ---
+      setError("");
+      setProcessCompleted(false);
+      setIsAugmenting(true);
+      setKeywords([]);
+      setProgressPercent(0);
+      setProgressStatus("Initializing process...");
+
+      // --- A new helper function to run the second half of the process ---
+
+      const runAugmentationStream = async (fileToProcess) => {
+        try {
+          // 1. Upload the file to the first endpoint
+          setProgressStatus("Preparing for augmentation...");
+          setProgressPercent(25);
+          const uploadFormData = new FormData();
+          uploadFormData.append("historical_file", fileToProcess);
+          uploadFormData.append("google_ads_client_id", formData.google_ads_client_id);
+          await axios.post(process.env.REACT_APP_BACKEND_URL + "get-augmented-keywords", uploadFormData);
+
+          // 2. Connect to the streaming endpoint
+          setProgressStatus("Connecting to processing stream...");
+          const params = new URLSearchParams({
+            brand_website: formData.brand_website,
+            brand_landing_page_url: formData.brand_landing_page_url,
+            google_ads_client_id: formData.google_ads_client_id,
+            login_customer_id: formData.google_ads_client_id,
+            service_locations: formData.service_locations,
+            competitors: formData.competitors || "",
+            n: formData.n,
+          });
+          const streamUrl = `${process.env.REACT_APP_BACKEND_URL}get-augmented-keywords-stream?${params.toString()}`;
+          const eventSource = new EventSource(streamUrl);
+          
+          // THE FIX: Added the complete logic for the event handlers
+          eventSource.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+            if (data.stage === 'Complete') {
+              const blob = new Blob([data.data], { type: 'text/csv' });
+              downloadAndPreviewCSV(blob, `augmented_keywords_${formData.google_ads_client_id}.csv`, true);
+              setIsAugmenting(false);
+              setProcessCompleted(true);
+              eventSource.close();
+            } else if (data.stage === 'Error') {
+              setError(`An error occurred: ${data.error}`);
+              setIsAugmenting(false);
+              setProcessCompleted(true);
+              eventSource.close();
+            } else {
+              setProgressStatus(data.stage);
+              setProgressPercent(data.percent);
+            }
+          };
+          eventSource.onerror = () => {
+            setError("A network error occurred with the stream. The connection was lost.");
+            setIsAugmenting(false);
+            setProcessCompleted(true);
+            eventSource.close();
+          };
+
+        } catch (err) {
+          setError("An error occurred while preparing the augmentation process.");
+          setIsAugmenting(false);
+          setProcessCompleted(true);
+        }
+      };
+
+      // --- Main Logic: Choose one of three distinct paths ---
+
+      // Path 1: User unchecked the box, wants to use Brand URL
+      if (!useHistoricalData) {
+        setProgressStatus("Preparing to generate keywords from Brand URL...");
+        setProgressPercent(5);
+        const emptyBlob = new Blob([""], { type: 'text/csv' });
+        await runAugmentationStream(emptyBlob);
         return;
       }
-    }
 
-    // Step 2: Ensure we have a file to augment (either uploaded or generated)
-    if (!fileToAugment) {
-      setError("Please upload or generate a historical keywords file to proceed.");
-      return;
-    }
-    
-    // Step 3: Run the augmentation process (this is your 'sendAugmentedRequest' logic)
-    setProgressStatus("Preparing for augmentation...");
-    setProgressPercent(25);
-    const uploadFormData = new FormData();
-    uploadFormData.append("historical_file", fileToAugment); // Use the correct file source
-    uploadFormData.append("google_ads_client_id", formData.google_ads_client_id);
+      // Path 2: User checked the box and wants to upload a file
+      if (useHistoricalData && keywordSource === 'upload') {
+        if (!historicalFile) {
+          setError("Please upload a historical keywords file to proceed.");
+          setIsAugmenting(false);
+          setProcessCompleted(true);
+          return;
+        }
+        await runAugmentationStream(historicalFile);
+        return;
+      }
 
-    try {
-      await axios.post(process.env.REACT_APP_BACKEND_URL + "get-augmented-keywords", uploadFormData);
-    } catch (err) {
-      setError("Failed to upload keywords file for augmentation.");
-      setIsAugmenting(false);
-      return;
-    }
+      // Path 3: User checked the box and wants to generate a file
+      if (useHistoricalData && keywordSource === 'generate') {
+        try {
+          setProgressStatus("Generating historical keywords...");
+          setProgressPercent(10);
+          const fd = new FormData();
+          // ... append all form data for historical generation ...
+          fd.append("brand_website", formData.brand_website);
+          fd.append("brand_landing_page_url", formData.brand_landing_page_url);
+          fd.append("google_ads_client_id", formData.google_ads_client_id);
+          fd.append("service_locations", formData.service_locations);
+          fd.append("search_volume", String(formData.search_volume));
+          fd.append("cvr", String(formData.cvr));
+          fd.append("cost", String(formData.cost));
+          fd.append("high_bid", String(formData.high_bid));
+          fd.append("start_date", formData.start_date || "");
+          fd.append("end_date", formData.end_date || "");
 
-    setProgressStatus("Step 2/2: Starting keyword processing stream...");
-    const params = new URLSearchParams({
-      brand_website: formData.brand_website,
-      brand_landing_page_url: formData.brand_landing_page_url,
-      google_ads_client_id: formData.google_ads_client_id,
-      login_customer_id: formData.google_ads_client_id,
-      service_locations: formData.service_locations,
-      competitors: formData.competitors || "",
-      n: formData.n,
-    });
-    const streamUrl = `${process.env.REACT_APP_BACKEND_URL}get-augmented-keywords-stream?${params.toString()}`;
-    const eventSource = new EventSource(streamUrl);
-    
-    eventSource.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      if (data.stage === 'Complete') {
-        const blob = new Blob([data.data], { type: 'text/csv' });
-        downloadAndPreviewCSV(blob, `augmented_keywords_${formData.google_ads_client_id}.csv`, true); // true = isAugmented
-        setIsAugmenting(false);
-        setProcessCompleted(true);
-        eventSource.close();
-      } else if (data.stage === 'Error') {
-        setError(`An error occurred: ${data.error}`);
-        setProcessCompleted(true);
-        setIsAugmenting(false);
-        eventSource.close();
-      } else {
-        setProgressStatus(data.stage);
-        setProgressPercent(data.percent);
+          const response = await axios.post(process.env.REACT_APP_BACKEND_URL + "get-keywords", fd, { responseType: "blob" });
+          
+          if (response.data.size < 50) {
+            setError("No historical data found in Google Ads. Please try a wider date range or uncheck 'Use Historical Keywords'.");
+            setIsAugmenting(false);
+            setProcessCompleted(true);
+            return;
+          }
+          await runAugmentationStream(response.data);
+        } catch (err) {
+          setError("Failed to generate historical keywords. Please check parameters and try again.");
+          setIsAugmenting(false);
+          setProcessCompleted(true);
+        }
+        return;
       }
     };
-    eventSource.onerror = () => {
-      setError("A network error occurred with the stream.");
-      setIsAugmenting(false);
-      setProcessCompleted(true)
-      eventSource.close();
-    };
-  };
 
   const handleStartNewAnalysis = () => {
     setProcessCompleted(false);
@@ -377,33 +409,42 @@ function App() {
             </div>
             <div className="input-group" style={{marginBottom: '2.5rem'}}><label>Competitor URL (Optional)</label><input type="text" name="competitors" value={formData.competitors} onChange={handleChange} placeholder="https://competitor.com" /></div>
             <h2>Historical Keywords</h2>
-            <div className="keyword-source-container">
-              <div className="keyword-source-option">
-                <input type="radio" id="generate" name="keywordSource" value="generate" checked={keywordSource === 'generate'} onChange={() => setKeywordSource('generate')} />
-                <label htmlFor="generate">Generate Historical Keywords</label>
-              </div>
-              <div className="keyword-source-option">
-                <input type="radio" id="upload" name="keywordSource" value="upload" checked={keywordSource === 'upload'} onChange={() => setKeywordSource('upload')} />
-                <label htmlFor="upload">Upload Historical Keywords (CSV)</label>
-              </div>
+            <div className="checkbox-container" >
+              <input type="checkbox" id="useHistorical" checked={useHistoricalData} onChange={(e) => setUseHistoricalData(e.target.checked)} />
+              <label htmlFor="useHistorical">Use Historical Keywords</label>
             </div>
-            {keywordSource === 'generate' && (
-              <div className="form-grid">
-                <div className="input-group"><label>Minimum Search Volume *</label><input type="number" name="search_volume" value={formData.search_volume} onChange={handleChange} /></div>
-                <div className="input-group"><label>Minimum CVR *</label><input type="number" step="0.01" name="cvr" value={formData.cvr} onChange={handleChange} /></div>
-                <div className="input-group"><label>Minimum Cost *</label><input type="number" step="0.01" name="cost" value={formData.cost} onChange={handleChange} /></div>
-                <div className="input-group"><label>High Bid *</label><input type="number" step="0.01" name="high_bid" value={formData.high_bid} onChange={handleChange} /></div>
-                <div className="input-group"><label>Top N Seed Keywords (max 20) *</label><input type="number" name="n" min="1" max="20" value={formData.n} onChange={handleChange} /></div>
-                <div className="input-group"><label>Start Date (Optional)</label><input type="date" name="start_date" value={formData.start_date} onChange={handleChange} /></div>
-                <div className="input-group"><label>End Date (Optional)</label><input type="date" name="end_date" value={formData.end_date} onChange={handleChange} /></div>
+            {useHistoricalData && (
+              <div className="fade-in">
+                <div className="keyword-source-container">
+                  <div className="keyword-source-option">
+                    <input type="radio" id="generate" name="keywordSource" value="generate" checked={keywordSource === 'generate'} onChange={() => setKeywordSource('generate')} />
+                    <label htmlFor="generate">Generate Historical Keywords</label>
+                  </div>
+                  <div className="keyword-source-option">
+                    <input type="radio" id="upload" name="keywordSource" value="upload" checked={keywordSource === 'upload'} onChange={() => setKeywordSource('upload')} />
+                    <label htmlFor="upload">Upload Historical Keywords (CSV)</label>
+                  </div>
+                </div>
+                {keywordSource === 'generate' && (
+                  <div className="form-grid">
+                    <div className="input-group"><label>Minimum Search Volume *</label><input type="number" name="search_volume" value={formData.search_volume} onChange={handleChange} /></div>
+                    <div className="input-group"><label>Minimum CVR *</label><input type="number" step="0.01" name="cvr" value={formData.cvr} onChange={handleChange} /></div>
+                    <div className="input-group"><label>Minimum Cost *</label><input type="number" step="0.01" name="cost" value={formData.cost} onChange={handleChange} /></div>
+                    <div className="input-group"><label>High Bid *</label><input type="number" step="0.01" name="high_bid" value={formData.high_bid} onChange={handleChange} /></div>
+                    <div className="input-group"><label>Top N Seed Keywords (max 20) *</label><input type="number" name="n" min="1" max="20" value={formData.n} onChange={handleChange} /></div>
+                    <div className="input-group"><label>Start Date (Optional)</label><input type="date" name="start_date" value={formData.start_date} onChange={handleChange} /></div>
+                    <div className="input-group"><label>End Date (Optional)</label><input type="date" name="end_date" value={formData.end_date} onChange={handleChange} /></div>
+                  </div>
+                )}
+                {keywordSource === 'upload' && (
+                  <div className="input-group" style={{marginTop: '1rem'}}>
+                    <label>Upload Historical Keywords CSV</label>
+                    <input type="file" accept=".csv" onChange={(e) => setHistoricalFile(e.target.files[0])} />
+                  </div>
+                )}
               </div>
             )}
-            {keywordSource === 'upload' && (
-              <div className="input-group" style={{marginTop: '1rem'}}>
-                <label>Upload Historical Keywords CSV</label>
-                <input type="file" accept=".csv" onChange={(e) => setHistoricalFile(e.target.files[0])} />
-              </div>
-            )}
+            
             <div className="button-group">
               <button className="btn-primary" onClick={handleGetAugmentedKeywords} disabled={isAugmenting}>
                 {isAugmenting ? "Processing..." : "Get Augmented Keywords"}
