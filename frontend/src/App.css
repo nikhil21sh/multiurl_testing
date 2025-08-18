@@ -595,3 +595,195 @@ body {
   left: 50%;
   transform: translate(-50%, -50%);
 }
+
+.dynamic-url-input {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.dynamic-url-input span {
+  font-weight: 600;
+  color: #9ca3af;
+}
+
+.dynamic-url-input input {
+  flex-grow: 1; /* Allows the input to take up remaining space */
+}
+
+.btn-add-remove {
+  padding: 0.5rem 0.75rem;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  border: 1px solid #4b5563;
+  background: transparent;
+  color: #9ca3af;
+}
+
+.btn-add-remove:hover {
+  background: #374151;
+  color: white;
+}
+
+/* Add these new styles to App.css */
+
+/* Enhanced Section Header */
+.form-section h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 1.5rem;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+  color: white;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid #1f2937;
+  margin-bottom: 2rem;
+}
+
+.form-section h2 svg {
+  width: 24px;
+  height: 24px;
+  stroke: #3b82f6;
+}
+
+/* Form Divider */
+.form-divider {
+  border: none;
+  height: 1px;
+  background-color: #1f2937;
+  margin: 2.5rem 0;
+}
+
+/* Subtle "Add More" and Remove Buttons */
+.btn-subtle {
+  padding: 0.5rem 0.75rem;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #9ca3af;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.btn-subtle:hover {
+  background: #1f2937;
+  color: white;
+  border-color: #374151;
+}
+
+.btn-subtle.remove {
+  color: #ef4444;
+}
+
+.btn-subtle.remove:hover {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
+/* Enhanced Input Focus */
+.input-group input:focus,
+.input-group select:focus,
+.input-group textarea:focus {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2), 0 0 15px rgba(59, 130, 246, 0.1) inset;
+  background: rgba(31, 41, 55, 0.8);
+}
+
+.input-group-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+}
+
+.dynamic-url-input {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.dynamic-url-input span {
+  font-weight: 600;
+  color: #9ca3af;
+  font-size: 1rem;
+}
+
+.dynamic-url-input input {
+  flex-grow: 1; /* Makes the input field take up the available space */
+}
+
+/* A refined style for the add/remove buttons */
+.btn-subtle {
+  padding: 0.5rem 0.75rem;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  border: 1px solid #4b5563;
+  background: transparent;
+  color: #9ca3af;
+  line-height: 1; /* Helps with vertical alignment */
+}
+
+.btn-subtle:hover {
+  background: #374151;
+  color: white;
+}
+
+.btn-subtle.remove {
+  color: #ef4444;
+  border-color: #ef444450;
+}
+
+.btn-subtle.remove:hover {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
+/* Add this to App.css for the improved "Add URL" button */
+
+.add-url-action {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.75rem;
+  margin-top: 0.5rem;
+  border: 2px dashed #374151; /* Dashed border to signify an action */
+  border-radius: 8px;
+  background-color: rgba(31, 41, 55, 0.3);
+  color: #9ca3af;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.add-url-action:hover {
+  border-color: #3b82f6;
+  color: #3b82f6;
+  background-color: rgba(59, 130, 246, 0.1);
+}
+
+.add-url-action svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* A small tweak to the remove button for better alignment */
+.btn-subtle.remove {
+  padding: 0.5rem; /* Make it more square */
+}

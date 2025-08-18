@@ -138,6 +138,7 @@ function App() {
     n: 10,
     login_customer_id: "",
   });
+  const [landingPages, setLandingPages] = useState([""]);
   const [useHistoricalData, setUseHistoricalData] = useState(true);
   const [historicalFile, setHistoricalFile] = useState(null);
   const [keywords, setKeywords] = useState([]);
@@ -247,6 +248,22 @@ function App() {
       setError("An error occurred while processing the final keywords file.");
     }
   };
+  const handleLandingPageChange = (index, value) => {
+    const updatedPages = [...landingPages];
+    updatedPages[index] = value;
+    setLandingPages(updatedPages);
+  };
+
+  const addLandingPageInput = () => {
+    setLandingPages([...landingPages, ""]); // Add a new empty string to the array
+  };
+
+  const removeLandingPageInput = (index) => {
+    if (landingPages.length > 1) { // Prevent removing the last input
+      const updatedPages = landingPages.filter((_, i) => i !== index);
+      setLandingPages(updatedPages);
+    }
+  };
 
   const handleGetAugmentedKeywords = async () => {
       // --- Initial Setup ---
@@ -271,15 +288,20 @@ function App() {
 
           // 2. Connect to the streaming endpoint
           setProgressStatus("Connecting to processing stream...");
-          const params = new URLSearchParams({
-            brand_website: formData.brand_website,
-            brand_landing_page_url: formData.brand_landing_page_url,
-            google_ads_client_id: formData.google_ads_client_id,
-            login_customer_id: formData.google_ads_client_id,
-            service_locations: formData.service_locations,
-            competitors: formData.competitors || "",
-            n: formData.n,
+          const params = new URLSearchParams();
+
+          // Loop through the landingPages state array and append each URL
+          landingPages.filter(url => url.trim() !== "").forEach(url => {
+            params.append('brand_landing_page_url', url);
           });
+
+          // Append all other necessary parameters
+          params.append('brand_website', formData.brand_website);
+          params.append('google_ads_client_id', formData.google_ads_client_id);
+          params.append('login_customer_id', formData.google_ads_client_id);
+          params.append('service_locations', formData.service_locations);
+          params.append('competitors', formData.competitors || "");
+          params.append('n', formData.n);
           const streamUrl = `${process.env.REACT_APP_BACKEND_URL}get-augmented-keywords-stream?${params.toString()}`;
           const eventSource = new EventSource(streamUrl);
           
@@ -403,7 +425,38 @@ function App() {
             <h2>Brand Information</h2>
             <div className="form-grid">
               <div className="input-group"><label>Brand Website URL *</label><input type="url" name="brand_website" value={formData.brand_website} onChange={handleChange} placeholder="https://yourwebsite.com" required /></div>
-              <div className="input-group"><label>Brand Landing Page URL *</label><input type="url" name="brand_landing_page_url" value={formData.brand_landing_page_url} onChange={handleChange} placeholder="https://yourwebsite.com/landing" required /></div>
+            <div className="input-group">
+              <label>Brand Landing Page URLs *</label>
+              
+              {landingPages.map((url, index) => (
+                <div key={index} className="dynamic-url-input">
+                  <span>{index + 1})</span>
+                  <input
+                    type="url"
+                    value={url}
+                    onChange={(e) => handleLandingPageChange(index, e.target.value)}
+                    placeholder="https://yourwebsite.com/page"
+                    required
+                  />
+                  {landingPages.length > 1 && (
+                    <button type="button" className="btn-subtle remove" onClick={() => removeLandingPageInput(index)}>
+                      {/* Using an SVG for the remove icon */}
+                      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" style={{width: '16px', height: '16px'}}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 12h-15" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
+              ))}
+
+              {/* MODIFIED: Replaced the old button with the new action bar */}
+              <button type="button" className="add-url-action" onClick={addLandingPageInput}>
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                </svg>
+                Add Another URL
+              </button>
+            </div>
               <div className="input-group"><label>Google Ads Client ID *</label><input type="text" name="google_ads_client_id" value={formData.google_ads_client_id} onChange={handleChange} placeholder="123-456-7890" required /></div>
               <div className="input-group"><label>Service Location *</label><select name="service_locations" value={formData.service_locations} onChange={handleChange}>{LOCATION_OPTIONS.map(loc => <option key={loc} value={loc}>{loc}</option>)}</select></div>
             </div>
