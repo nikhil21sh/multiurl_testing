@@ -570,7 +570,7 @@ function App() {
           <div className="form-section">
             <h2>Brand Information</h2>
             <div className="form-grid">
-              <div className="input-group">
+              <div className="input-group" style={{ gridColumn: '1 / -1' }}>
                 <label>Brand Website URL *</label>
                 <input
                   type="url"
@@ -582,17 +582,23 @@ function App() {
                 />
               </div>
 
-              <div className="input-group">
+              <div className="input-group" style={{ gridColumn: '1 / -1' }}>
+              <div className="input-group-header">
                 <label>Brand Landing Page URLs *</label>
+                <button type="button" className="btn-icon add" onClick={addLandingPageInput} title="Add another URL">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                    </svg>
+                  </button>
+                  </div>
 
                 {landingPages.map((url, index) => (
                   <div key={index} className="dynamic-url-input">
-                    <span>{index + 1})</span>
                     <input
                       type="url"
                       value={url}
                       onChange={(e) => handleLandingPageChange(index, e.target.value)}
-                      placeholder="https://yourwebsite.com/page"
+                      placeholder={`https://yourwebsite.com/page-${index + 1}`}
                       required
                     />
                     {landingPages.length > 1 && (
@@ -604,13 +610,6 @@ function App() {
                     )}
                   </div>
                 ))}
-
-                <button type="button" className="add-url-action" onClick={addLandingPageInput}>
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-                  </svg>
-                  Add Another URL
-                </button>
               </div>
 
               <div className="input-group">

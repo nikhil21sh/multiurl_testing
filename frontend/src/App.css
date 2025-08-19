@@ -704,7 +704,11 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  width: 100%;
+  margin-bottom: 0.75rem;
+}
+
+.input-group-header label {
+  margin-bottom: 0; /* Override default margin */
 }
 
 .dynamic-url-input {
@@ -786,4 +790,48 @@ body {
 /* A small tweak to the remove button for better alignment */
 .btn-subtle.remove {
   padding: 0.5rem; /* Make it more square */
+}
+
+.btn-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%; /* Make it circular */
+  border: 1px solid #4b5563;
+  background: transparent;
+  color: #9ca3af;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn-icon:hover {
+  background: #374151;
+  color: white;
+  transform: scale(1.1);
+}
+
+.btn-icon.add {
+  border-color: #3b82f6;
+  color: #3b82f6;
+}
+
+.btn-icon.add:hover {
+  background: rgba(59, 130, 246, 0.1);
+  color: #3b82f6;
+}
+
+.btn-icon.remove {
+  border-color: #ef444450;
+  color: #ef4444;
+}
+
+.btn-icon.remove:hover {
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.btn-icon svg {
+  width: 18px;
+  height: 18px;
 }
