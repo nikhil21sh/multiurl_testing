@@ -710,64 +710,34 @@ function App() {
               <table className="keywords-table">
                 <thead>
                   <tr>
-                    {isAugmentedKeywords ? (
-                      <>
-                        <th>Keyword</th>
-                        <th>Search Volume</th>
-                        <th>High Bid</th>
-                        <th>Low Bid</th>
-                        <th>LP Relevancy</th>
-                        <th>Site Relevance</th>
-                        <th>CTR Score</th>
-                        <th>CVR Score</th>
-                        <th>CPC</th>
-                        <th>TOPSIS</th>
-                        <th>Rank</th>
-                        <th>Reasoning</th>
-                      </>
-                    ) : (
-                      <>
-                        <th>Keyword</th>
-                        <th>Search Volume</th>
-                        <th>Low Bid</th>
-                        <th>High Bid</th>
-                        <th>CVR</th>
-                        <th>Cost</th>
-                      </>
-                    )}
+                    <th>Keyword</th>
+                    <th>Search Volume</th>
+                    <th>CTR Score</th>
+                    <th>CTR Confidence</th> {/* New Column */}
+                    <th>CVR Score</th>
+                    <th>CVR Confidence</th> {/* New Column */}
+                    <th>LP Relevancy</th>
+                    <th>TOPSIS Score</th>
+                    <th>Rank</th>
+                    <th>Reasoning</th>
                   </tr>
                 </thead>
                 <tbody>
                   {keywords.map((row, rowIndex) => (
                     <tr key={rowIndex}>
-                      {isAugmentedKeywords ? (
-                        <>
-                          <td className="bold">{row.Keyword || ""}</td>
-                          <td>{row.search_volume ?? ""}</td>
-                          <td>{fmtMoney(row.high_bid)}</td>
-                          <td>{fmtMoney(row.low_bid)}</td>
-                          <td>{row.landing_page_relevancy}</td>
-                          <td>{row.overall_site_relevance}</td>
-                          <td>{row.ctr_score}</td>
-                          <td>{row.cvr_score}</td>
-                          <td>{fmtMoney(row.cpc)}</td>
-                          <td>{row.topsis_score !== undefined && row.topsis_score !== null && row.topsis_score !== "" ? Number(row.topsis_score).toFixed(3) : ""}</td>
-                          <td>{row.topsis_rank ?? ""}</td>
-                          <td title={(row.reasoning || row.reasoning_cvr || row.reasoning_ctr || "").toString()}>
-                            {(row.reasoning || row.reasoning_cvr || row.reasoning_ctr || "").toString().slice(0, 120)}
-                            {((row.reasoning || row.reasoning_cvr || row.reasoning_ctr || "").toString().length > 120) ? "…" : ""}
-                          </td>
-                        </>
-                      ) : (
-                        <>
-                          <td className="bold">{row.Keyword || ""}</td>
-                          <td>{row.search_volume || ""}</td>
-                          <td>{fmtMoney(row.low_bid)}</td>
-                          <td>{fmtMoney(row.high_bid)}</td>
-                          <td>{((row.cvr ?? 0) * 100).toFixed(2)}%</td>
-                          <td>{fmtMoney(row.cost)}</td>
-                        </>
-                      )}
+                      <td className="bold">{row.Keyword || ""}</td>
+                      <td>{row.search_volume || ""}</td>
+                      <td>{row.ctr_score || ""}</td>
+                      <td>{row.ctr_confidence || ""}</td> {/* New Data */}
+                      <td>{row.cvr_score || ""}</td>
+                      <td>{row.cvr_confidence || ""}</td> {/* New Data */}
+                      <td>{row.landing_page_relevancy || ""}</td>
+                      <td>{row.topsis_score ? Number(row.topsis_score).toFixed(3) : ""}</td>
+                      <td>{row.topsis_rank || ""}</td>
+                      <td title={row.reasoning_cvr || row.reasoning_ctr || ""}>
+                        {(row.reasoning_cvr || row.reasoning_ctr || "").slice(0, 50)}
+                        {(row.reasoning_cvr || row.reasoning_ctr || "").length > 50 ? "…" : ""}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

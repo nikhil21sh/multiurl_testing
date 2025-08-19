@@ -14,7 +14,7 @@ Multi-LP pipeline:
 import json
 import time
 from typing import List, Optional, Tuple, Any, Generator, Dict
-
+import csv
 import numpy as np
 import pandas as pd
 from sentence_transformers import SentenceTransformer
@@ -29,7 +29,7 @@ from embed_utils import build_corpus_chunks, embed_chunks, blockwise_max_cosine_
 from prompts import build_ctr_prompt, build_cvr_prompt
 from llm import (
     call_openai_text, call_claude_text,
-    parse_numeric_score, extract_reasoning_only
+    parse_numeric_score, parse_confidence,extract_reasoning_only
 )
 
 # --- small local helper for file names
@@ -157,44 +157,48 @@ def run_pipeline_model(
     global_lp_rel = np.round(global_lp_rel.astype(float), 2)
 
     # ---------- CTR once per keyword (raw reasoning) ----------
-    total_keywords = Nq
     ctr_scores: List[Optional[int]] = [None] * Nq
     ctr_reason_raw: List[str] = [""] * Nq
+    # --- ADD NEW LIST FOR CONFIDENCE ---
+    ctr_confidence: List[str] = [""] * Nq
 
     if not OPENAI_API_KEY and not ANTHROPIC_API_KEY:
         yield json.dumps({'stage': '4/7: CTR scoring skipped (no API keys)', 'percent': 55})
-        ctr_scores = [0] * Nq
-        ctr_reason_raw = ["No model response"] * Nq
     else:
         from concurrent.futures import ThreadPoolExecutor, as_completed
-        def _ctr_one(i: int) -> Tuple[int, Optional[int], str]:
+        # --- MODIFIED _ctr_one FUNCTION ---
+        def _ctr_one(i: int) -> Tuple[int, Optional[int], str, str]:
             row = df.iloc[i]
-            kw = str(row["Keyword"])
-            sv = float(row["search_volume"]) if pd.notnull(row["search_volume"]) else 0.0
-            hb = float(row["high_bid"]) if pd.notnull(row["high_bid"]) else 0.0
-            lb = float(row["low_bid"]) if pd.notnull(row["low_bid"]) else 0.0
-            prompt = build_ctr_prompt(kw, sv, hb, lb)
-            gpt = call_openai_text(prompt)
-            cla = call_claude_text(prompt)
-            # numeric
-            ctr_vals = [parse_numeric_score(x, "ctr") for x in (gpt, cla)]
-            ctr_vals = [v for v in ctr_vals if isinstance(v, int)]
-            score = int(round(sum(ctr_vals)/len(ctr_vals))) if ctr_vals else None
-            # raw reasoning column: pick first available raw full text
-            raw = (gpt or cla or "No model response")
-            raw = extract_reasoning_only(raw)    
-            return i, score, raw
+            prompt = build_ctr_prompt(str(row["Keyword"]), row.get("search_volume"), row.get("high_bid"), row.get("low_bid"))
+            gpt, cla = call_openai_text(prompt), call_claude_text(prompt)
+            
+            # Parse scores
+            scores = [s for s in [parse_numeric_score(gpt, "ctr"), parse_numeric_score(cla, "ctr")] if s is not None]
+            score = int(round(np.mean(scores))) if scores else None
+            
+            # Parse confidence
+            conf_levels = [c[0] for c in [parse_confidence(gpt), parse_confidence(cla)] if c[0] is not None]
+            conf_percs = [c[1] for c in [parse_confidence(gpt), parse_confidence(cla)] if c[1] is not None]
+            confidence_level = conf_levels[0] if conf_levels else "N/A"
+            confidence_perc = int(round(np.mean(conf_percs))) if conf_percs else None
+            confidence_str = f"{confidence_level} ({confidence_perc}%)" if confidence_perc is not None else confidence_level
+
+            # Parse and sanitize reasoning
+            raw = gpt or cla or "No model response"
+            sanitized_raw = extract_reasoning_only(raw).replace('\n', ' ').replace('\r', '')
+            
+            return i, score, sanitized_raw, confidence_str
 
         with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
             futs = [ex.submit(_ctr_one, i) for i in range(Nq)]
-            done = 0
-            for f in as_completed(futs):
-                i, score, raw = f.result()
-                ctr_scores[i] = 0 if score is None else score
-                ctr_reason_raw[i] = raw
-                done += 1
-                pct = 35 + int((done / max(1, Nq)) * 20)  # 35→55
-                yield json.dumps({'stage': f'4/7: CTR scoring… ({done}/{Nq})', 'percent': pct})
+            for i, f in enumerate(as_completed(futs)):
+                # --- FIX #1 HERE ---
+                idx, score, raw, conf = f.result()
+                ctr_scores[idx] = 0 if score is None else score
+                ctr_reason_raw[idx] = raw
+                ctr_confidence[idx] = conf
+                pct = 35 + int((i + 1) / Nq * 20)
+                yield json.dumps({'stage': f'4/7: CTR scoring… ({i+1}/{Nq})', 'percent': pct})
 
     # ---------- build common (keyword-level) columns ----------
     # round brand rel; bids; ctr ints
@@ -208,6 +212,7 @@ def run_pipeline_model(
         "landing_page_relevancy": global_lp_rel,
         "overall_site_relevance": brand_rel_2,
         "ctr_score": np.asarray(ctr_scores, dtype=int),
+        "ctr_confidence": np.asarray(ctr_confidence, dtype=object),
         "reasoning_ctr": np.asarray(ctr_reason_raw, dtype=object),
     })
 
@@ -247,47 +252,48 @@ def run_pipeline_model(
         M = len(idxs)
         cvr_scores: List[int] = [0] * M
         cvr_reason_raw: List[str] = [""] * M
-
+        cvr_confidence = [""] * len(idxs)
         if not OPENAI_API_KEY and not ANTHROPIC_API_KEY:
             yield json.dumps({'stage': f'5/7: CVR scoring skipped for LP {j+1}/{L} (no API keys)', 'percent': 75})
             cvr_scores = [0] * M
             cvr_reason_raw = ["No model response"] * M
         else:
             from concurrent.futures import ThreadPoolExecutor, as_completed
-            def _cvr_one(local_i: int) -> Tuple[int, int, str]:
+            def _cvr_one(local_i: int) -> Tuple[int, int, str, str]:
                 global_i = idxs[local_i]
                 row = df.iloc[global_i]
-                kw = str(row["Keyword"])
-                sv = float(row["search_volume"]) if pd.notnull(row["search_volume"]) else 0.0
-                hb = float(row["high_bid"]) if pd.notnull(row["high_bid"]) else 0.0
-                lb = float(row["low_bid"]) if pd.notnull(row["low_bid"]) else 0.0
-                lp_rel_val = float(perlp_rel[local_i]) if np.isfinite(perlp_rel[local_i]) else 0.0
-                site_rel_val = float(brand_rel_2[global_i]) if np.isfinite(brand_rel_2[global_i]) else 0.0
-                lp_snip = perlp_landing_snips[local_i]
-                br_snip = perlp_brand_snips[local_i]
+                prompt = build_cvr_prompt(
+                    str(row["Keyword"]), row.get("search_volume"), row.get("high_bid"), row.get("low_bid"),
+                    perlp_landing_snips[local_i], perlp_brand_snips[local_i], perlp_rel[local_i], df_common.at[global_i, "overall_site_relevance"]
+                )
+                gpt, cla = call_openai_text(prompt), call_claude_text(prompt)
 
-                prompt = build_cvr_prompt(kw, sv, hb, lb, lp_snip, br_snip, lp_rel_val, site_rel_val)
-                gpt = call_openai_text(prompt)
-                cla = call_claude_text(prompt)
-                # score
-                vals = [parse_numeric_score(x, "cvr") for x in (gpt, cla)]
-                vals = [v for v in vals if isinstance(v, int)]
-                score = int(round(sum(vals)/len(vals))) if vals else 0
-                # raw reasoning text
-                raw = (gpt or cla or "No model response")
-                raw = extract_reasoning_only(raw)    
-                return local_i, score, raw
+                # Parse score
+                scores = [s for s in [parse_numeric_score(gpt, "cvr"), parse_numeric_score(cla, "cvr")] if s is not None]
+                score = int(round(np.mean(scores))) if scores else 0
+                
+                # Parse confidence
+                conf_levels = [c[0] for c in [parse_confidence(gpt), parse_confidence(cla)] if c[0] is not None]
+                conf_percs = [c[1] for c in [parse_confidence(gpt), parse_confidence(cla)] if c[1] is not None]
+                confidence_level = conf_levels[0] if conf_levels else "N/A"
+                confidence_perc = int(round(np.mean(conf_percs))) if conf_percs else None
+                confidence_str = f"{confidence_level} ({confidence_perc}%)" if confidence_perc is not None else confidence_level
+                
+                # Parse and sanitize reasoning
+                raw = gpt or cla or "No model response"
+                sanitized_raw = extract_reasoning_only(raw).replace('\n', ' ').replace('\r', '')
+
+                return local_i, score, sanitized_raw, confidence_str
 
             with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
-                futs = [ex.submit(_cvr_one, li) for li in range(M)]
-                done = 0
-                for f in as_completed(futs):
-                    li, score, raw = f.result()
-                    cvr_scores[li] = score
-                    cvr_reason_raw[li] = raw
-                    done += 1
-                    pct = 55 + int((done / max(1, M)) * 15)  # 55→70
-                    yield json.dumps({'stage': f'5/7: CVR scoring for LP {j+1}/{L}… ({done}/{M})', 'percent': pct})
+                futs = [ex.submit(_cvr_one, li) for li in range(len(idxs))]
+                for i, f in enumerate(as_completed(futs)):
+                    # --- FIX #2 HERE ---
+                    li, score, raw, conf = f.result()
+                    cvr_scores[li], cvr_reason_raw[li] = score, raw
+                    cvr_confidence[li] = conf
+                    pct = 55 + int((i + 1) / len(idxs) * 15)
+                    yield json.dumps({'stage': f'5/7: CVR scoring LP {j+1}/{L}… ({i+1}/{len(idxs)})', 'percent': pct})
 
         # assemble per-LP dataframe
         df_sub = sub_common.copy()
@@ -318,18 +324,20 @@ def run_pipeline_model(
 
         # order & write
         out_cols = [
-            "Keyword","search_volume","high_bid","low_bid","cpc",
-            "landing_page_relevancy","overall_site_relevance",
-            "ctr_score","reasoning_ctr",
-            "cvr_score","reasoning_cvr",
-            "topsis_score","topsis_rank"
+            "Keyword", "search_volume", "high_bid", "low_bid", "cpc",
+            "landing_page_relevancy", "overall_site_relevance", 
+            "ctr_score", "ctr_confidence", 
+            "cvr_score", "cvr_confidence",
+            "topsis_score", "topsis_rank", 
+            "reasoning_ctr", "reasoning_cvr"
         ]
-        df_out = df_sub[out_cols].sort_values(by="topsis_score", ascending=False).reset_index(drop=True)
+        df_out = df_sub.reindex(columns=out_cols).sort_values(by="topsis_rank", ascending=True).reset_index(drop=True)
 
         fname = f"keywords_{_slugify_url(lp_url)}.csv"
-        df_out.to_csv(fname, index=False, encoding="utf-8-sig")
+        df_out.to_csv(fname, index=False, encoding="utf-8-sig", quoting=csv.QUOTE_ALL)
+        
         outputs[lp_url] = df_out
-        yield json.dumps({'stage': f'6/7: Wrote {fname} ({len(df_out)} rows)', 'percent': 90})
+        yield json.dumps({'stage': f'6/7: Wrote {fname}', 'percent': 90})
 
     yield json.dumps({'stage': '7/7: Completed for all landing pages', 'percent': 100})
     return outputs
