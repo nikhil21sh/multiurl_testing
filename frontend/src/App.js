@@ -338,7 +338,7 @@ function App() {
         params.append('competitors', String(formData.competitors || ""));
         params.append('n', String(formData.n || 10));
 
-        const streamUrl = `${apiBase}get-augmented-keywords-stream?${params.toString()}`;
+        const streamUrl = `${apiBase}/get-augmented-keywords-stream?${params.toString()}`;
         const eventSource = new EventSource(streamUrl);
 
         eventSource.onmessage = (event) => {
@@ -526,7 +526,7 @@ function App() {
         fd.append("start_date", formData.start_date || "");
         fd.append("end_date", formData.end_date || "");
 
-        const response = await axios.post(apiBase + "get-keywords", fd, { responseType: "blob" });
+        const response = await axios.post(apiBase + "/get-keywords", fd, { responseType: "blob" });
 
         if (response.data.size < 50) {
           setError("No historical data found in Google Ads. Please try a wider date range or uncheck 'Use Historical Keywords'.");
