@@ -32,7 +32,7 @@ def run_pipeline(client, customer_id, search_volume_min, cvr_min, cost_min, high
     # Reset index for clean CSV output
     df_filtered.reset_index(drop=True, inplace=True)
 
-    return df_filtered[['Keyword', 'cost', 'cvr', 'search_volume', 'high_bid', 'low_bid']]
+    return df_filtered[['Keyword', 'cost', 'cvr', 'search_volume', 'high_bid', 'low_bid', 'competition_index']]
 
 
 def get_performance_data(client, customer_id, start_date, end_date):
@@ -125,6 +125,7 @@ def get_planning_metrics(client, customer_id, keywords, location_id, initial_bat
                     'search_volume': historical_metrics.avg_monthly_searches,
                     'low_bid': historical_metrics.low_top_of_page_bid_micros / 1_000_000,
                     'high_bid': historical_metrics.high_top_of_page_bid_micros / 1_000_000,
+                    'competition_index': historical_metrics.competition,
                 })
 
         i += len(batch)

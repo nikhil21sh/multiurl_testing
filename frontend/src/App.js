@@ -355,17 +355,24 @@ function App() {
               return;
             }
 
-            // New: handle per-landing-page CSVs pushed as FileReady
+            // Store FileReady data for later download when process completes
             if (data.stage === 'FileReady') {
               if (typeof data.data === 'string' && data.filename) {
-                // Download CSV immediately
-                saveTextAsFile(data.data, data.filename, 'text/csv');
-
-                // Track in UI
-                setReceivedFiles(prev => [
-                  ...prev,
-                  { filename: data.filename, landing_url: data.landing_url, rows: Number(data.rows || 0) }
-                ]);
+                // Track in UI and store data for download
+                setReceivedFiles(prev => {
+                // Deduplicate based on filename
+                const newFile = { 
+                  filename: data.filename, 
+                  landing_url: data.landing_url, 
+                  rows: Number(data.rows || 0),
+                  data: data.data // Store the CSV data
+                };
+                
+                // Remove any existing file with the same filename
+                const filtered = prev.filter(f => f.filename !== data.filename);
+                
+                return [...filtered, newFile];
+              });
 
                 // Switch UI to augmented columns
                 setIsAugmentedKeywords(true);
@@ -394,24 +401,47 @@ function App() {
             }
 
             if (data.stage === 'Complete') {
-              // Legacy support: ZIP or single CSV
-              if (data.zip_b64 && data.filename) {
-                const zipBlob = b64ToBlob(data.zip_b64, "application/zip");
-                const link = document.createElement("a");
-                link.href = window.URL.createObjectURL(zipBlob);
-                link.setAttribute("download", data.filename);
-                document.body.appendChild(link);
-                link.click();
-                link.remove();
-                setZipDownloaded(true);
-                setIsAugmentedKeywords(true);
-              } else if (data.csv_b64 && data.filename) {
-                const csvBlob = b64ToBlob(data.csv_b64, "text/csv");
-                downloadAndPreviewCSV(csvBlob, data.filename, true);
-              } else if (data.data) {
-                const blob = new Blob([data.data], { type: 'text/csv' });
-                downloadAndPreviewCSV(blob, `augmented_keywords_${formData.google_ads_client_id}.csv`, true);
-              }
+              // Process is complete, now download all files
+              setProgressStatus("Starting downloads...");
+              
+              // Only handle new-style files, ignore legacy data
+              const downloadPromises = [];
+              
+              // Use a Set to track filenames we've already processed
+              const processedFiles = new Set();
+              
+              setReceivedFiles(prevFiles => {
+                // Queue up downloads in order, but only once per unique filename
+                prevFiles.forEach((file, index) => {
+                  if (file.data && !processedFiles.has(file.filename)) {
+                    processedFiles.add(file.filename);
+                    const promise = new Promise((resolve, reject) => {
+                      try {
+                        setTimeout(() => {
+                          saveTextAsFile(file.data, file.filename, 'text/csv');
+                          setProgressStatus(`Downloaded ${processedFiles.size} of ${new Set(prevFiles.map(f => f.filename)).size}: ${file.filename}`);
+                          resolve();
+                        }, processedFiles.size * 500); // Stagger downloads by 500ms
+                      } catch (err) {
+                        reject(err);
+                      }
+                    });
+                    downloadPromises.push(promise);
+                  }
+                });
+                return prevFiles;
+              });
+
+              // Wait for all downloads to complete
+              Promise.all(downloadPromises)
+                .then(() => {
+                  setProgressStatus("All downloads completed successfully!");
+                  setProgressPercent(100);
+                })
+                .catch(err => {
+                  console.error("Download error:", err);
+                  setError("Some downloads failed. Please try again.");
+                });
 
               setIsAugmenting(false);
               setProcessCompleted(true);
@@ -712,10 +742,11 @@ function App() {
                   <tr>
                     <th>Keyword</th>
                     <th>Search Volume</th>
+                    <th>Competition</th>
                     <th>CTR Score</th>
-                    <th>CTR Confidence</th> {/* New Column */}
+                    <th>CTR Confidence</th>
                     <th>CVR Score</th>
-                    <th>CVR Confidence</th> {/* New Column */}
+                    <th>CVR Confidence</th>
                     <th>LP Relevancy</th>
                     <th>TOPSIS Score</th>
                     <th>Rank</th>
@@ -727,10 +758,11 @@ function App() {
                     <tr key={rowIndex}>
                       <td className="bold">{row.Keyword || ""}</td>
                       <td>{row.search_volume || ""}</td>
+                      <td>{row.competition_index ? ["Unknown", "Low", "Medium", "High"][row.competition_index] || row.competition_index : ""}</td>
                       <td>{row.ctr_score || ""}</td>
-                      <td>{row.ctr_confidence || ""}</td> {/* New Data */}
+                      <td>{row.ctr_confidence || ""}</td>
                       <td>{row.cvr_score || ""}</td>
-                      <td>{row.cvr_confidence || ""}</td> {/* New Data */}
+                      <td>{row.cvr_confidence || ""}</td>
                       <td>{row.landing_page_relevancy || ""}</td>
                       <td>{row.topsis_score ? Number(row.topsis_score).toFixed(3) : ""}</td>
                       <td>{row.topsis_rank || ""}</td>
@@ -754,8 +786,10 @@ function App() {
 
               {receivedFiles.length > 0 && (
                 <ul className="file-list">
-                  {receivedFiles.map((f, i) => (
-                    <li key={i}>
+                  {receivedFiles
+                  .sort((a, b) => a.filename.localeCompare(b.filename))
+                  .map((f, i) => (
+                    <li key={f.filename}>
                       <span className="mono">{f.filename}</span>
                       {f.rows !== undefined ? ` — ${f.rows} rows` : ""}
                       {f.landing_url ? ` — ${f.landing_url}` : ""}

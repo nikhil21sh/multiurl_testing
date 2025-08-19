@@ -16,6 +16,7 @@ import time
 from typing import List, Optional, Tuple, Any, Generator, Dict
 import csv
 from io import StringIO
+from fuzzy_prune import prune_similar_keywords
 
 import numpy as np
 import pandas as pd
@@ -208,6 +209,7 @@ def run_pipeline_model(
         "high_bid": pd.to_numeric(df["high_bid"], errors="coerce").fillna(0).round(2).values,
         "low_bid": pd.to_numeric(df["low_bid"], errors="coerce").fillna(0).round(2).values,
         "cpc": pd.to_numeric(df["high_bid"], errors="coerce").fillna(0).round(2).values,
+        "competition_index": pd.to_numeric(df["competition_index"], errors="coerce").fillna(2).values,  # default to LOW if missing
         "landing_page_relevancy": global_lp_rel,
         "overall_site_relevance": brand_rel_2,
         "ctr_score": np.asarray(ctr_scores, dtype=int),
@@ -231,6 +233,7 @@ def run_pipeline_model(
             "ctr_score", "ctr_confidence",
             "cvr_score", "cvr_confidence",
             "topsis_score", "topsis_rank",
+            "competition_index",
             "reasoning_ctr", "reasoning_cvr"
         ]
 
@@ -325,17 +328,33 @@ def run_pipeline_model(
         # ---------- TOPSIS per-LP ----------
         topsis_cols = [
             "search_volume","high_bid","landing_page_relevancy",
-            "overall_site_relevance","ctr_score","cvr_score"
+            "overall_site_relevance","ctr_score","cvr_score","competition_index"
         ]
         for col in topsis_cols:
             df_sub[col] = pd.to_numeric(df_sub[col], errors="coerce")
+        
+        # Define weights for each criterion (must sum to 1)
+        weights = {
+            "search_volume": 0.15,        # Medium importance - potential traffic
+            "landing_page_relevancy": 0.2, # High importance - direct content match
+            "overall_site_relevance": 0.1, # Lower importance - general site match
+            "ctr_score": 0.15,           # Medium importance - click potential
+            "cvr_score": 0.2,            # High importance - conversion potential
+            "high_bid": 0.1,             # Lower importance - cost factor
+            "competition_index": 0.1      # Lower importance - competition factor
+        }
+        
         benefit = ["search_volume","landing_page_relevancy","overall_site_relevance","ctr_score","cvr_score"]
-        cost = ["high_bid"]
+        cost = ["high_bid","competition_index"]
         X = df_sub[benefit + cost].copy()
         X = X.fillna(X.median(numeric_only=True))
+        
+        # Apply weights during normalization
         denom = np.sqrt((X**2).sum(axis=0))
         denom[denom == 0] = 1.0
         Xn = X / denom
+        for col in Xn.columns:
+            Xn[col] = Xn[col] * weights[col]  # Apply weights to normalized values
         best = {c: Xn[c].max() for c in benefit}; best.update({c: Xn[c].min() for c in cost})
         worst = {c: Xn[c].min() for c in benefit}; worst.update({c: Xn[c].max() for c in cost})
         d_plus  = np.sqrt(((Xn - pd.Series(best))  ** 2).sum(axis=1))
@@ -344,9 +363,19 @@ def run_pipeline_model(
         df_sub["topsis_score"] = score.round(4)
         df_sub["topsis_rank"]  = score.rank(ascending=False, method="min").astype(int)
 
-        # order & STREAM (not write)
+        # order
         df_out = df_sub.reindex(columns=out_cols).sort_values(by="topsis_rank", ascending=True).reset_index(drop=True)
 
+        # NEW: prune similar keywords (keep best topsis_score) and re-rank
+        df_out = prune_similar_keywords(
+            df_out,
+            keyword_col="Keyword",
+            score_col="topsis_score",
+            rank_col="topsis_rank",
+            # threshold left to env FUZZY_PRUNE_THRESHOLD (default 90)
+        )
+
+        # STREAM (not write)
         buf = StringIO()
         df_out.to_csv(buf, index=False, encoding="utf-8-sig", quoting=csv.QUOTE_ALL)
         csv_text = buf.getvalue()

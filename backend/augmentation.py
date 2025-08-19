@@ -50,7 +50,8 @@ def seed_keywords_from_planner(client, customer_id, location_id, seeds=None, url
             "Keyword": idea.text,
             "search_volume": metrics.avg_monthly_searches,
             "low_bid": metrics.low_top_of_page_bid_micros / 1_000_000,
-            "high_bid": metrics.high_top_of_page_bid_micros / 1_000_000
+            "high_bid": metrics.high_top_of_page_bid_micros / 1_000_000,
+            "competition_index": metrics.competition
         })
     return pd.DataFrame(keyword_data)
 

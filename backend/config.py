@@ -32,7 +32,7 @@ CHUNK_OVERLAP  = int(os.getenv("CHUNK_OVERLAP", "50"))
 MIN_CHUNK_LEN  = int(os.getenv("MIN_CHUNK_LEN", "180"))
 LP_SNIPPET_MAX = int(os.getenv("LP_SNIPPET_MAX", "1500"))
 BRAND_SNIP_MAX = int(os.getenv("BRAND_SNIP_MAX", "900"))
-LP_ASSIGN_THRESH = float(os.getenv("LP_ASSIGN_THRESH", "0.05"))
+LP_ASSIGN_THRESH = float(os.getenv("LP_ASSIGN_THRESH", "0.3"))
 
 # Embedding & parallelism
 ENC_BATCH   = int(os.getenv("ENC_BATCH", "32"))      # smaller = lower RAM
