@@ -209,7 +209,8 @@ def run_pipeline_model(
         "search_volume": pd.to_numeric(df["search_volume"], errors="coerce").fillna(0).values,
         "high_bid": pd.to_numeric(df["high_bid"], errors="coerce").fillna(0).round(2).values,
         "low_bid": pd.to_numeric(df["low_bid"], errors="coerce").fillna(0).round(2).values,
-        "cpc": pd.to_numeric(df["high_bid"], errors="coerce").fillna(0).round(2).values,
+        "cpc": ((pd.to_numeric(df["high_bid"], errors="coerce") + 
+                pd.to_numeric(df["low_bid"], errors="coerce")) / 2).fillna(0).round(2).values,
         "competition_index": pd.to_numeric(df["competition_index"], errors="coerce").fillna(2).values,  # default to LOW if missing
         "landing_page_relevancy": global_lp_rel,
         "overall_site_relevance": brand_rel_2,
