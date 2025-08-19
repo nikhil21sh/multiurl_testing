@@ -1,0 +1,18 @@
+# Web Server
+fastapi
+uvicorn[standard]
+python-multipart
+# Google Ads API
+google-ads
+# LLM & ML
+torch
+sentence-transformers
+openai
+anthropic
+# Data Handling & Utilities
+pandas
+numpy
+requests
+beautifulsoup4
+rapidfuzz
+python-dotenv
