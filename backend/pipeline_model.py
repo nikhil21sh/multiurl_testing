@@ -187,6 +187,7 @@ def run_pipeline_model(
             # Reasoning (raw, cleaned of headers/keyword prefix)
             raw = gpt or cla or "No model response"
             sanitized_raw = extract_reasoning_only(raw).replace('\n', ' ').replace('\r', '')
+            sanitized_raw = re.sub(r'^The keyword ["\'].*?["\'] ', '', sanitized_raw)
             return i, score, sanitized_raw, confidence_str
 
         with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
@@ -305,6 +306,7 @@ def run_pipeline_model(
                 # Raw reasoning (cleaned of headers/keyword prefix)
                 raw = gpt or cla or "No model response"
                 sanitized_raw = extract_reasoning_only(raw).replace('\n', ' ').replace('\r', '')
+                sanitized_raw = re.sub(r'^The keyword ["\'].*?["\'] ', '', sanitized_raw)
                 return local_i, score, sanitized_raw, confidence_str
 
             with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
