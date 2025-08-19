@@ -6,8 +6,8 @@ const ProgressDisplay = ({ percent, status }) => {
   // Style objects for a modern, self-contained look
   const styles = {
     progressSection: {
-       maxWidth: '500px',
-      width: '100%', // Ensures it takes up space within its container
+      maxWidth: '500px',
+      width: '100%',
       margin: '0 auto 2rem auto',
       background: 'rgba(30, 33, 42, 0.7)',
       borderRadius: '12px',
@@ -16,8 +16,7 @@ const ProgressDisplay = ({ percent, status }) => {
       backdropFilter: 'blur(10px)',
       boxShadow: '0 0 30px rgba(59, 130, 246, 0.1)',
       textAlign: 'left',
-      // FIX: Set a minimum height to prevent resizing
-      minHeight: '110px', 
+      minHeight: '110px',
       display: 'flex',
       flexDirection: 'column',
       justifyContent: 'center',
@@ -34,7 +33,7 @@ const ProgressDisplay = ({ percent, status }) => {
       fontWeight: '600',
     },
     percentText: {
-      color: '#3b82f6', // Matching UI blue
+      color: '#3b82f6',
       fontSize: '1rem',
       fontWeight: '700',
       fontFamily: '"Courier New", Courier, monospace',
@@ -47,7 +46,6 @@ const ProgressDisplay = ({ percent, status }) => {
       whiteSpace: 'nowrap',
       overflow: 'hidden',
       textOverflow: 'ellipsis',
-      // FIX: Set a height to ensure consistent layout
       height: '1.2em',
     },
     progressContainer: {
@@ -60,13 +58,12 @@ const ProgressDisplay = ({ percent, status }) => {
     progressBar: {
       height: '100%',
       width: `${percent}%`,
-      backgroundColor: '#3b82f6', // Matching UI blue
+      backgroundColor: '#3b82f6',
       borderRadius: '4px',
       transition: 'width 0.4s ease-in-out',
       position: 'relative',
       overflow: 'hidden',
     },
-    // This creates the subtle "shimmer" animation
     shimmer: {
       position: 'absolute',
       top: '0',
@@ -92,6 +89,7 @@ const ProgressDisplay = ({ percent, status }) => {
     </div>
   );
 }
+
 const LOCATION_OPTIONS = [
   "United States",
   "India",
@@ -101,31 +99,33 @@ const LOCATION_OPTIONS = [
 ];
 
 const fmtPct01 = (v) => {
-    if (v === undefined || v === null || v === "") return "";
-    const n = Number(v);
-    if (!Number.isFinite(n)) return "";
-    return `${(n * 100).toFixed(1)}%`;
-  };
+  if (v === undefined || v === null || v === "") return "";
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "";
+  return `${(n * 100).toFixed(1)}%`;
+};
 
-  const fmtPct100 = (v) => {
-    if (v === undefined || v === null || v === "") return "";
-    const n = Number(v);
-    if (!Number.isFinite(n)) return "";
-    return `${n.toFixed(0)}%`;
-  };
+const fmtPct100 = (v) => {
+  if (v === undefined || v === null || v === "") return "";
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "";
+  return `${n.toFixed(0)}%`;
+};
 
-  const fmtMoney = (v) => {
-    if (v === undefined || v === null || v === "") return "";
-    const n = Number(v);
-    if (!Number.isFinite(n)) return "";
-    return `$${n.toFixed(2)}`;
-  };
+const fmtMoney = (v) => {
+  if (v === undefined || v === null || v === "") return "";
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "";
+  return `$${n.toFixed(2)}`;
+};
 
 function App() {
+  const apiBase = (process.env.REACT_APP_BACKEND_URL || "").replace(/\/?$/, "/");
+
   const [keywordSource, setKeywordSource] = useState('generate');
   const [formData, setFormData] = useState({
     brand_website: "",
-    brand_landing_page_url: "",
+    brand_landing_page_url: "", // used for historical generation fallback (single LP)
     google_ads_client_id: "",
     service_locations: "United States",
     search_volume: 1000,
@@ -150,6 +150,8 @@ function App() {
   const [progressStatus, setProgressStatus] = useState("Idle");
   const [isAugmenting, setIsAugmenting] = useState(false)
   const [processCompleted, setProcessCompleted] = useState(false);
+  const [zipDownloaded, setZipDownloaded] = useState(false); // kept for backward-compat
+  const [receivedFiles, setReceivedFiles] = useState([]); // [{filename, landing_url, rows}, ...]
   const SEEDWORDS_LIMIT_MSG = " note that no of seedwords must be les than equal to 20";
 
   const validateUrl = (url) => {
@@ -159,6 +161,18 @@ function App() {
     } catch {
       return false;
     }
+  };
+
+  const saveTextAsFile = (text, filename, mime = "text/csv") => {
+    const blob = new Blob([text], { type: mime });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", filename);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => window.URL.revokeObjectURL(url), 0);
   };
 
   const handleChange = (e) => {
@@ -187,7 +201,6 @@ function App() {
 
     if (name === "competitors") {
       setFormData({ ...formData, competitors: value });
-      // Clear URL validation error if user is typing
       if (error === "Please enter a valid competitor URL") {
         setError("");
       }
@@ -207,17 +220,15 @@ function App() {
 
   const downloadAndPreviewCSV = async (blob, fileName, isAugmented = false) => {
     try {
-      // FIX #1: Use the standard and correct method to read text from a blob
       const csvText = await blob.text();
       const lines = csvText.split("\n").filter(line => line.trim());
 
       if (lines.length <= 1) {
         setKeywords([]);
         setError("No keywords were generated. Please try adjusting the parameters.");
-        return; // Simplified early exit
+        return;
       }
 
-      // FIX #2: Correctly create the download URL directly from the blob
       const downloadUrl = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = downloadUrl;
@@ -236,11 +247,10 @@ function App() {
 
       setKeywords(data);
 
-      // FIX #3: Use the 'isAugmented' parameter consistently
       if (isAugmented) {
-        setIsAugmentedKeywords(true); // This tells the UI to show the new headers
+        setIsAugmentedKeywords(true);
       } else {
-        setHistoricalGenerated(true); // This is for the historical keywords
+        setHistoricalGenerated(true);
         setIsAugmentedKeywords(false);
       }
     } catch (e) {
@@ -248,6 +258,7 @@ function App() {
       setError("An error occurred while processing the final keywords file.");
     }
   };
+
   const handleLandingPageChange = (index, value) => {
     const updatedPages = [...landingPages];
     updatedPages[index] = value;
@@ -255,62 +266,153 @@ function App() {
   };
 
   const addLandingPageInput = () => {
-    setLandingPages([...landingPages, ""]); // Add a new empty string to the array
+    setLandingPages([...landingPages, ""]);
   };
 
   const removeLandingPageInput = (index) => {
-    if (landingPages.length > 1) { // Prevent removing the last input
+    if (landingPages.length > 1) {
       const updatedPages = landingPages.filter((_, i) => i !== index);
       setLandingPages(updatedPages);
     }
   };
 
+  const b64ToBlob = (b64, contentType) => {
+    const byteCharacters = atob(b64);
+    const byteArrays = [];
+    const sliceSize = 1024;
+    for (let offset = 0; offset < byteCharacters.length; offset += sliceSize) {
+      const slice = byteCharacters.slice(offset, offset + sliceSize);
+      const byteNumbers = new Array(slice.length);
+      for (let i = 0; i < slice.length; i++) byteNumbers[i] = slice.charCodeAt(i);
+      byteArrays.push(new Uint8Array(byteNumbers));
+    }
+    return new Blob(byteArrays, { type: contentType });
+  };
+
   const handleGetAugmentedKeywords = async () => {
-      // --- Initial Setup ---
-      setError("");
-      setProcessCompleted(false);
-      setIsAugmenting(true);
-      setKeywords([]);
-      setProgressPercent(0);
-      setProgressStatus("Initializing process...");
+    setError("");
+    setZipDownloaded(false);
+    setProcessCompleted(false);
+    setIsAugmenting(true);
+    setKeywords([]);
+    setReceivedFiles([]);
+    setProgressPercent(0);
+    setProgressStatus("Initializing process...");
 
-      // --- A new helper function to run the second half of the process ---
+    // Basic validation: need at least one LP and a brand website + client ID
+    const lpListPre = landingPages.map(u => u.trim()).filter(Boolean);
+    if (!formData.brand_website || lpListPre.length === 0 || !formData.google_ads_client_id) {
+      setIsAugmenting(false);
+      setProcessCompleted(true);
+      setError("Please provide brand website, Google Ads Client ID, and at least one landing page URL.");
+      return;
+    }
 
-      const runAugmentationStream = async (fileToProcess) => {
-        try {
-          // 1. Upload the file to the first endpoint
-          setProgressStatus("Preparing for augmentation...");
-          setProgressPercent(25);
-          const uploadFormData = new FormData();
-          uploadFormData.append("historical_file", fileToProcess);
-          uploadFormData.append("google_ads_client_id", formData.google_ads_client_id);
-          await axios.post(process.env.REACT_APP_BACKEND_URL + "get-augmented-keywords", uploadFormData);
+    const runAugmentationStream = async (fileToProcess) => {
+      try {
+        setProgressStatus("Preparing for augmentation...");
+        setProgressPercent(25);
+        const uploadFormData = new FormData();
+        uploadFormData.append("historical_file", fileToProcess);
+        uploadFormData.append("google_ads_client_id", formData.google_ads_client_id);
+        await axios.post(apiBase + "get-augmented-keywords", uploadFormData);
 
-          // 2. Connect to the streaming endpoint
-          setProgressStatus("Connecting to processing stream...");
-          const params = new URLSearchParams();
+        setProgressStatus("Connecting to processing stream...");
+        const params = new URLSearchParams();
 
-          // Loop through the landingPages state array and append each URL
-          landingPages.filter(url => url.trim() !== "").forEach(url => {
-            params.append('brand_landing_page_url', url);
-          });
+        // Repeated keys for FastAPI List[...] parsing (prevents 422)
+        const lpList = landingPages.map(u => u.trim()).filter(Boolean);
+        if (lpList.length === 0) {
+          setError("Please add at least one landing page URL.");
+          setIsAugmenting(false);
+          setProcessCompleted(true);
+          return;
+        }
+        lpList.forEach(u => params.append('brand_landing_page_urls', u));
 
-          // Append all other necessary parameters
-          params.append('brand_website', formData.brand_website);
-          params.append('google_ads_client_id', formData.google_ads_client_id);
-          params.append('login_customer_id', formData.google_ads_client_id);
-          params.append('service_locations', formData.service_locations);
-          params.append('competitors', formData.competitors || "");
-          params.append('n', formData.n);
-          const streamUrl = `${process.env.REACT_APP_BACKEND_URL}get-augmented-keywords-stream?${params.toString()}`;
-          const eventSource = new EventSource(streamUrl);
-          
-          // THE FIX: Added the complete logic for the event handlers
-          eventSource.onmessage = (event) => {
+        params.append('brand_website', String(formData.brand_website || ""));
+        params.append('google_ads_client_id', String(formData.google_ads_client_id || ""));
+        // Prefer a distinct login customer id if provided; else fallback to client id
+        params.append('login_customer_id', String(formData.login_customer_id || formData.google_ads_client_id || ""));
+        params.append('service_locations', String(formData.service_locations || ""));
+        params.append('competitors', String(formData.competitors || ""));
+        params.append('n', String(formData.n || 10));
+
+        const streamUrl = `${apiBase}get-augmented-keywords-stream?${params.toString()}`;
+        const eventSource = new EventSource(streamUrl);
+
+        eventSource.onmessage = (event) => {
+          try {
             const data = JSON.parse(event.data);
+
+            // Optional: show LP assignment distribution if backend emits it
+            if (data.counts && typeof data.counts === 'object') {
+              const summary = Object.entries(data.counts)
+                .map(([url, n]) => `${n} → ${url}`)
+                .join('  |  ');
+              setProgressStatus(`LP assignment: ${summary}`);
+              setProgressPercent(prev => Math.max(prev, data.percent ?? prev ?? 46));
+              return;
+            }
+
+            // New: handle per-landing-page CSVs pushed as FileReady
+            if (data.stage === 'FileReady') {
+              if (typeof data.data === 'string' && data.filename) {
+                // Download CSV immediately
+                saveTextAsFile(data.data, data.filename, 'text/csv');
+
+                // Track in UI
+                setReceivedFiles(prev => [
+                  ...prev,
+                  { filename: data.filename, landing_url: data.landing_url, rows: Number(data.rows || 0) }
+                ]);
+
+                // Switch UI to augmented columns
+                setIsAugmentedKeywords(true);
+
+                // Preview the first file received (top 10 rows)
+                if (keywords.length === 0) {
+                  const lines = data.data.split("\n").filter(line => line.trim());
+                  if (lines.length > 1) {
+                    const headers = lines[0].split(",").map(h => h.trim().replaceAll('"', ''));
+                    const rows = lines.slice(1, 11).map(line => {
+                      const values = line.split(",");
+                      const row = {};
+                      headers.forEach((h, i) => {
+                        row[h] = values[i] ? values[i].trim().replaceAll('"', '') : "";
+                      });
+                      return row;
+                    });
+                    setKeywords(rows);
+                  }
+                }
+
+                setProgressStatus(`Saved ${data.filename} (${data.rows ?? "?"} rows)`);
+                setProgressPercent(prev => Math.max(prev, data.percent ?? 90));
+              }
+              return; // don't fall through
+            }
+
             if (data.stage === 'Complete') {
-              const blob = new Blob([data.data], { type: 'text/csv' });
-              downloadAndPreviewCSV(blob, `augmented_keywords_${formData.google_ads_client_id}.csv`, true);
+              // Legacy support: ZIP or single CSV
+              if (data.zip_b64 && data.filename) {
+                const zipBlob = b64ToBlob(data.zip_b64, "application/zip");
+                const link = document.createElement("a");
+                link.href = window.URL.createObjectURL(zipBlob);
+                link.setAttribute("download", data.filename);
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setZipDownloaded(true);
+                setIsAugmentedKeywords(true);
+              } else if (data.csv_b64 && data.filename) {
+                const csvBlob = b64ToBlob(data.csv_b64, "text/csv");
+                downloadAndPreviewCSV(csvBlob, data.filename, true);
+              } else if (data.data) {
+                const blob = new Blob([data.data], { type: 'text/csv' });
+                downloadAndPreviewCSV(blob, `augmented_keywords_${formData.google_ads_client_id}.csv`, true);
+              }
+
               setIsAugmenting(false);
               setProcessCompleted(true);
               eventSource.close();
@@ -321,87 +423,104 @@ function App() {
               eventSource.close();
             } else {
               setProgressStatus(data.stage);
-              setProgressPercent(data.percent);
+              setProgressPercent(data.percent ?? progressPercent);
             }
-          };
-          eventSource.onerror = () => {
-            setError("A network error occurred with the stream. The connection was lost.");
+          } catch (e) {
+            console.error("Stream parse error:", e);
+            setError("Malformed progress message from server.");
             setIsAugmenting(false);
             setProcessCompleted(true);
             eventSource.close();
-          };
+          }
+        };
 
-        } catch (err) {
-          setError("An error occurred while preparing the augmentation process.");
+        eventSource.onerror = () => {
+          setError("A network error occurred with the stream. The connection was lost.");
           setIsAugmenting(false);
           setProcessCompleted(true);
-        }
-      };
+          eventSource.close();
+        };
 
-      // --- Main Logic: Choose one of three distinct paths ---
+      } catch (err) {
+        setError("An error occurred while preparing the augmentation process.");
+        setIsAugmenting(false);
+        setProcessCompleted(true);
+      }
+    };
 
-      // Path 1: User unchecked the box, wants to use Brand URL
-      if (!useHistoricalData) {
-        setProgressStatus("Preparing to generate keywords from Brand URL...");
-        setProgressPercent(5);
-        const emptyBlob = new Blob([""], { type: 'text/csv' });
-        await runAugmentationStream(emptyBlob);
+    // Path 1: No historical file; use brand URL only
+    if (!useHistoricalData) {
+      setProgressStatus("Preparing to generate keywords from Brand URL...");
+      setProgressPercent(5);
+      const emptyBlob = new Blob([""], { type: 'text/csv' });
+      await runAugmentationStream(emptyBlob);
+      return;
+    }
+
+    // Path 2: Upload provided CSV
+    if (useHistoricalData && keywordSource === 'upload') {
+      if (!historicalFile) {
+        setError("Please upload a historical keywords file to proceed.");
+        setIsAugmenting(false);
+        setProcessCompleted(true);
         return;
       }
+      await runAugmentationStream(historicalFile);
+      return;
+    }
 
-      // Path 2: User checked the box and wants to upload a file
-      if (useHistoricalData && keywordSource === 'upload') {
-        if (!historicalFile) {
-          setError("Please upload a historical keywords file to proceed.");
+    // Path 3: Generate historical CSV via backend first
+    if (useHistoricalData && keywordSource === 'generate') {
+      try {
+        setProgressStatus("Generating historical keywords...");
+        setProgressPercent(10);
+
+        // Use first landing page as the single LP for historical generation
+        const firstLP = landingPages.map(u => u.trim()).filter(Boolean)[0] || formData.brand_landing_page_url;
+        if (!firstLP) {
+          setError("Please provide at least one landing page URL for historical generation.");
           setIsAugmenting(false);
           setProcessCompleted(true);
           return;
         }
-        await runAugmentationStream(historicalFile);
-        return;
-      }
 
-      // Path 3: User checked the box and wants to generate a file
-      if (useHistoricalData && keywordSource === 'generate') {
-        try {
-          setProgressStatus("Generating historical keywords...");
-          setProgressPercent(10);
-          const fd = new FormData();
-          // ... append all form data for historical generation ...
-          fd.append("brand_website", formData.brand_website);
-          fd.append("brand_landing_page_url", formData.brand_landing_page_url);
-          fd.append("google_ads_client_id", formData.google_ads_client_id);
-          fd.append("service_locations", formData.service_locations);
-          fd.append("search_volume", String(formData.search_volume));
-          fd.append("cvr", String(formData.cvr));
-          fd.append("cost", String(formData.cost));
-          fd.append("high_bid", String(formData.high_bid));
-          fd.append("start_date", formData.start_date || "");
-          fd.append("end_date", formData.end_date || "");
+        const fd = new FormData();
+        fd.append("brand_website", formData.brand_website);
+        fd.append("brand_landing_page_url", firstLP); // backend /get-keywords expects single param
+        fd.append("google_ads_client_id", formData.google_ads_client_id);
+        fd.append("service_locations", formData.service_locations);
+        fd.append("search_volume", String(formData.search_volume));
+        fd.append("cvr", String(formData.cvr));
+        fd.append("cost", String(formData.cost));
+        fd.append("high_bid", String(formData.high_bid));
+        fd.append("start_date", formData.start_date || "");
+        fd.append("end_date", formData.end_date || "");
 
-          const response = await axios.post(process.env.REACT_APP_BACKEND_URL + "get-keywords", fd, { responseType: "blob" });
-          
-          if (response.data.size < 50) {
-            setError("No historical data found in Google Ads. Please try a wider date range or uncheck 'Use Historical Keywords'.");
-            setIsAugmenting(false);
-            setProcessCompleted(true);
-            return;
-          }
-          await runAugmentationStream(response.data);
-        } catch (err) {
-          setError("Failed to generate historical keywords. Please check parameters and try again.");
+        const response = await axios.post(apiBase + "get-keywords", fd, { responseType: "blob" });
+
+        if (response.data.size < 50) {
+          setError("No historical data found in Google Ads. Please try a wider date range or uncheck 'Use Historical Keywords'.");
           setIsAugmenting(false);
           setProcessCompleted(true);
+          return;
         }
-        return;
+        await runAugmentationStream(response.data);
+      } catch (err) {
+        setError("Failed to generate historical keywords. Please check parameters and try again.");
+        setIsAugmenting(false);
+        setProcessCompleted(true);
       }
-    };
+      return;
+    }
+  };
 
   const handleStartNewAnalysis = () => {
     setProcessCompleted(false);
     setKeywords([]);
     setError("");
+    setZipDownloaded(false);
     setIsAugmentedKeywords(false);
+    setReceivedFiles([]);
   };
 
   return (
@@ -414,90 +533,167 @@ function App() {
         </div>
 
         {isAugmenting && <ProgressDisplay percent={progressPercent} status={progressStatus} />}
-        
-        {/* Show error only when the process is complete */}
+
         {processCompleted && error && <div className="error-message">{error}</div>}
 
-        {/* MODIFIED: The form is now hidden when the process is complete */}
         {!isAugmenting && !processCompleted && (
           <div className="form-section">
-            {/* All of your form content (Brand Info, Radios, Inputs, etc.) goes here */}
             <h2>Brand Information</h2>
             <div className="form-grid">
-              <div className="input-group"><label>Brand Website URL *</label><input type="url" name="brand_website" value={formData.brand_website} onChange={handleChange} placeholder="https://yourwebsite.com" required /></div>
-            <div className="input-group">
-              <label>Brand Landing Page URLs *</label>
-              
-              {landingPages.map((url, index) => (
-                <div key={index} className="dynamic-url-input">
-                  <span>{index + 1})</span>
-                  <input
-                    type="url"
-                    value={url}
-                    onChange={(e) => handleLandingPageChange(index, e.target.value)}
-                    placeholder="https://yourwebsite.com/page"
-                    required
-                  />
-                  {landingPages.length > 1 && (
-                    <button type="button" className="btn-subtle remove" onClick={() => removeLandingPageInput(index)}>
-                      {/* Using an SVG for the remove icon */}
-                      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" style={{width: '16px', height: '16px'}}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 12h-15" />
-                      </svg>
-                    </button>
-                  )}
-                </div>
-              ))}
+              <div className="input-group">
+                <label>Brand Website URL *</label>
+                <input
+                  type="url"
+                  name="brand_website"
+                  value={formData.brand_website}
+                  onChange={handleChange}
+                  placeholder="https://yourwebsite.com"
+                  required
+                />
+              </div>
 
-              {/* MODIFIED: Replaced the old button with the new action bar */}
-              <button type="button" className="add-url-action" onClick={addLandingPageInput}>
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-                </svg>
-                Add Another URL
-              </button>
+              <div className="input-group">
+                <label>Brand Landing Page URLs *</label>
+
+                {landingPages.map((url, index) => (
+                  <div key={index} className="dynamic-url-input">
+                    <span>{index + 1})</span>
+                    <input
+                      type="url"
+                      value={url}
+                      onChange={(e) => handleLandingPageChange(index, e.target.value)}
+                      placeholder="https://yourwebsite.com/page"
+                      required
+                    />
+                    {landingPages.length > 1 && (
+                      <button type="button" className="btn-subtle remove" onClick={() => removeLandingPageInput(index)}>
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" style={{width: '16px', height: '16px'}}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 12h-15" />
+                        </svg>
+                      </button>
+                    )}
+                  </div>
+                ))}
+
+                <button type="button" className="add-url-action" onClick={addLandingPageInput}>
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                  </svg>
+                  Add Another URL
+                </button>
+              </div>
+
+              <div className="input-group">
+                <label>Google Ads Client ID *</label>
+                <input
+                  type="text"
+                  name="google_ads_client_id"
+                  value={formData.google_ads_client_id}
+                  onChange={handleChange}
+                  placeholder="123-456-7890"
+                  required
+                />
+              </div>
+
+              <div className="input-group">
+                <label>Service Location *</label>
+                <select name="service_locations" value={formData.service_locations} onChange={handleChange}>
+                  {LOCATION_OPTIONS.map(loc => <option key={loc} value={loc}>{loc}</option>)}
+                </select>
+              </div>
             </div>
-              <div className="input-group"><label>Google Ads Client ID *</label><input type="text" name="google_ads_client_id" value={formData.google_ads_client_id} onChange={handleChange} placeholder="123-456-7890" required /></div>
-              <div className="input-group"><label>Service Location *</label><select name="service_locations" value={formData.service_locations} onChange={handleChange}>{LOCATION_OPTIONS.map(loc => <option key={loc} value={loc}>{loc}</option>)}</select></div>
+
+            <div className="input-group" style={{marginBottom: '2.5rem'}}>
+              <label>Competitor URL (Optional)</label>
+              <input
+                type="text"
+                name="competitors"
+                value={formData.competitors}
+                onChange={handleChange}
+                placeholder="https://competitor.com"
+              />
             </div>
-            <div className="input-group" style={{marginBottom: '2.5rem'}}><label>Competitor URL (Optional)</label><input type="text" name="competitors" value={formData.competitors} onChange={handleChange} placeholder="https://competitor.com" /></div>
+
             <h2>Historical Keywords</h2>
             <div className="checkbox-container" >
-              <input type="checkbox" id="useHistorical" checked={useHistoricalData} onChange={(e) => setUseHistoricalData(e.target.checked)} />
+              <input
+                type="checkbox"
+                id="useHistorical"
+                checked={useHistoricalData}
+                onChange={(e) => setUseHistoricalData(e.target.checked)}
+              />
               <label htmlFor="useHistorical">Use Historical Keywords</label>
             </div>
+
             {useHistoricalData && (
               <div className="fade-in">
                 <div className="keyword-source-container">
                   <div className="keyword-source-option">
-                    <input type="radio" id="generate" name="keywordSource" value="generate" checked={keywordSource === 'generate'} onChange={() => setKeywordSource('generate')} />
+                    <input
+                      type="radio"
+                      id="generate"
+                      name="keywordSource"
+                      value="generate"
+                      checked={keywordSource === 'generate'}
+                      onChange={() => setKeywordSource('generate')}
+                    />
                     <label htmlFor="generate">Generate Historical Keywords</label>
                   </div>
                   <div className="keyword-source-option">
-                    <input type="radio" id="upload" name="keywordSource" value="upload" checked={keywordSource === 'upload'} onChange={() => setKeywordSource('upload')} />
+                    <input
+                      type="radio"
+                      id="upload"
+                      name="keywordSource"
+                      value="upload"
+                      checked={keywordSource === 'upload'}
+                      onChange={() => setKeywordSource('upload')}
+                    />
                     <label htmlFor="upload">Upload Historical Keywords (CSV)</label>
                   </div>
                 </div>
+
                 {keywordSource === 'generate' && (
                   <div className="form-grid">
-                    <div className="input-group"><label>Minimum Search Volume *</label><input type="number" name="search_volume" value={formData.search_volume} onChange={handleChange} /></div>
-                    <div className="input-group"><label>Minimum CVR *</label><input type="number" step="0.01" name="cvr" value={formData.cvr} onChange={handleChange} /></div>
-                    <div className="input-group"><label>Minimum Cost *</label><input type="number" step="0.01" name="cost" value={formData.cost} onChange={handleChange} /></div>
-                    <div className="input-group"><label>High Bid *</label><input type="number" step="0.01" name="high_bid" value={formData.high_bid} onChange={handleChange} /></div>
-                    <div className="input-group"><label>Top N Seed Keywords (max 20) *</label><input type="number" name="n" min="1" max="20" value={formData.n} onChange={handleChange} /></div>
-                    <div className="input-group"><label>Start Date (Optional)</label><input type="date" name="start_date" value={formData.start_date} onChange={handleChange} /></div>
-                    <div className="input-group"><label>End Date (Optional)</label><input type="date" name="end_date" value={formData.end_date} onChange={handleChange} /></div>
+                    <div className="input-group">
+                      <label>Minimum Search Volume *</label>
+                      <input type="number" name="search_volume" value={formData.search_volume} onChange={handleChange} />
+                    </div>
+                    <div className="input-group">
+                      <label>Minimum CVR *</label>
+                      <input type="number" step="0.01" name="cvr" value={formData.cvr} onChange={handleChange} />
+                    </div>
+                    <div className="input-group">
+                      <label>Minimum Cost *</label>
+                      <input type="number" step="0.01" name="cost" value={formData.cost} onChange={handleChange} />
+                    </div>
+                    <div className="input-group">
+                      <label>High Bid *</label>
+                      <input type="number" step="0.01" name="high_bid" value={formData.high_bid} onChange={handleChange} />
+                    </div>
+                    <div className="input-group">
+                      <label>Top N Seed Keywords (max 20) *</label>
+                      <input type="number" name="n" min="1" max="20" value={formData.n} onChange={handleChange} />
+                    </div>
+                    <div className="input-group">
+                      <label>Start Date (Optional)</label>
+                      <input type="date" name="start_date" value={formData.start_date} onChange={handleChange} />
+                    </div>
+                    <div className="input-group">
+                      <label>End Date (Optional)</label>
+                      <input type="date" name="end_date" value={formData.end_date} onChange={handleChange} />
+                    </div>
                   </div>
                 )}
+
                 {keywordSource === 'upload' && (
                   <div className="input-group" style={{marginTop: '1rem'}}>
-                    <label>Upload Historical Keywords CSV</label>
+                    <label>Upload Historical Keywords (CSV)</label>
                     <input type="file" accept=".csv" onChange={(e) => setHistoricalFile(e.target.files[0])} />
                   </div>
                 )}
               </div>
             )}
-            
+
             <div className="button-group">
               <button className="btn-primary" onClick={handleGetAugmentedKeywords} disabled={isAugmenting}>
                 {isAugmenting ? "Processing..." : "Get Augmented Keywords"}
@@ -506,10 +702,8 @@ function App() {
           </div>
         )}
 
-        {/* MODIFIED: Results now show only when the process is complete */}
         {!isAugmenting && processCompleted && keywords.length > 0 && (
           <div className="results-section">
-            {/* Your results table JSX goes here */}
             <h2>Generated Keywords</h2>
             <p>Top 10 keywords from your analysis</p>
             <div className="table-container">
@@ -529,8 +723,10 @@ function App() {
                         <th>CPC</th>
                         <th>TOPSIS</th>
                         <th>Rank</th>
-                      </>       ) : (
-                       <>
+                        <th>Reasoning</th>
+                      </>
+                    ) : (
+                      <>
                         <th>Keyword</th>
                         <th>Search Volume</th>
                         <th>Low Bid</th>
@@ -545,7 +741,7 @@ function App() {
                   {keywords.map((row, rowIndex) => (
                     <tr key={rowIndex}>
                       {isAugmentedKeywords ? (
-                         <>
+                        <>
                           <td className="bold">{row.Keyword || ""}</td>
                           <td>{row.search_volume ?? ""}</td>
                           <td>{fmtMoney(row.high_bid)}</td>
@@ -557,9 +753,13 @@ function App() {
                           <td>{fmtMoney(row.cpc)}</td>
                           <td>{row.topsis_score !== undefined && row.topsis_score !== null && row.topsis_score !== "" ? Number(row.topsis_score).toFixed(3) : ""}</td>
                           <td>{row.topsis_rank ?? ""}</td>
+                          <td title={(row.reasoning || row.reasoning_cvr || row.reasoning_ctr || "").toString()}>
+                            {(row.reasoning || row.reasoning_cvr || row.reasoning_ctr || "").toString().slice(0, 120)}
+                            {((row.reasoning || row.reasoning_cvr || row.reasoning_ctr || "").toString().length > 120) ? "…" : ""}
+                          </td>
                         </>
                       ) : (
-                         <>
+                        <>
                           <td className="bold">{row.Keyword || ""}</td>
                           <td>{row.search_volume || ""}</td>
                           <td>{fmtMoney(row.low_bid)}</td>
@@ -573,13 +773,30 @@ function App() {
                 </tbody>
               </table>
             </div>
+
+            {/* Download summary */}
             <div className="download-info">
-              <p>📥 CSV file has been downloaded to your device</p>
+              <p>
+                📥 {receivedFiles.length > 1
+                  ? `${receivedFiles.length} CSV files downloaded (one per landing page)`
+                  : "CSV file has been downloaded to your device"}
+              </p>
+
+              {receivedFiles.length > 0 && (
+                <ul className="file-list">
+                  {receivedFiles.map((f, i) => (
+                    <li key={i}>
+                      <span className="mono">{f.filename}</span>
+                      {f.rows !== undefined ? ` — ${f.rows} rows` : ""}
+                      {f.landing_url ? ` — ${f.landing_url}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
         )}
 
-        {/* NEW: Button to start a new analysis, appears with the results */}
         {!isAugmenting && processCompleted && (
           <div className="button-group" style={{ justifyContent: 'center', marginTop: '2rem' }}>
             <button className="btn-primary" onClick={handleStartNewAnalysis}>
@@ -593,8 +810,3 @@ function App() {
 }
 
 export default App;
-
-
-
-
-

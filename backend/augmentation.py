@@ -9,6 +9,9 @@ from sentence_transformers import SentenceTransformer, util
 import torch
 from pipeline_model import run_pipeline_model
 import json
+from typing import List, Optional  # <-- NEW
+from urllib.parse import urlparse   # <-- NEW
+import re                           # <-- NEW
 
 semantic_model = SentenceTransformer('all-MiniLM-L6-v2')
 
@@ -76,12 +79,23 @@ import pandas as pd
 from google.ads.googleads.client import GoogleAdsClient
 from google.ads.googleads.errors import GoogleAdsException
 
-# In augmentation.py
+# ---------- NEW: filename helper to mirror pipeline's naming ----------
+def _slugify_url(u: str) -> str:
+    try:
+        p = urlparse(u)
+        base = f"{(p.hostname or 'site').replace('.', '-')}{(p.path or '/').replace('/', '-')}"
+        base = re.sub(r"[^a-zA-Z0-9\\-]+", "-", base).strip("-")
+        if not base:
+            import hashlib
+            base = hashlib.sha1(u.encode()).hexdigest()[:12]
+        return base[:120]
+    except Exception:
+        return "landing"
 
 def run_augmentation(
     historical_csv_path,
     brand_url,
-    landing_url,
+    landing_urls: List[str],      # <-- CHANGED: now a list
     customer_id,
     login_customer_id,
     top_n=20,
@@ -89,7 +103,6 @@ def run_augmentation(
     location_id: int = 2356,
 ):
     try:
-        # ... (The beginning of the function is the same)
         yield json.dumps({'stage': '1/9: Initializing augmentation...', 'percent': 0})
         if not os.path.exists(historical_csv_path):
             raise FileNotFoundError(f"Historical keyword CSV not found: {historical_csv_path}")
@@ -97,11 +110,9 @@ def run_augmentation(
         if os.path.getsize(historical_csv_path) > 0:
             K_h = pd.read_csv(historical_csv_path)
         else:
-            # If the file is empty, create an empty DataFrame manually
             K_h = pd.DataFrame()
 
         seeds = []
-
         if not K_h.empty and "cvr" in K_h.columns and "Keyword" in K_h.columns:
             yield json.dumps({'stage': '2/9: Analyzing historical keywords...', 'percent': 5})
             top_keywords = K_h[K_h["cvr"] >= 0].sort_values("cvr", ascending=False).head(top_n)["Keyword"].dropna().tolist()
@@ -117,18 +128,21 @@ def run_augmentation(
         competitor_url = competitors.strip() if competitors else None
         url_for_seeding = competitor_url if seeds else brand_url
 
-        seed_df = seed_keywords_from_planner(client, customer_id, location_id, seeds=seeds, url=url_for_seeding, login_customer_id=login_customer_id)
+        seed_df = seed_keywords_from_planner(
+            client, customer_id, location_id,
+            seeds=seeds, url=url_for_seeding, login_customer_id=login_customer_id
+        )
 
         all_ideas_df = seed_df
         yield json.dumps({'stage': '4/9: Received keyword ideas...', 'percent': 20})
         if all_ideas_df.empty:
-            yield json.dumps({'stage': 'Complete', 'percent': 100, 'data': pd.DataFrame().to_csv(index=False)})
+            yield json.dumps({'stage': 'Complete', 'percent': 100, 'files': []})
             return
         
         yield json.dumps({'stage': '5/9: Filtering keywords by volume & bid...', 'percent': 25})
         filtered_df = filter_keywords(all_ideas_df, min_volume=1000, max_high_bid=2)
         if filtered_df.empty:
-            yield json.dumps({'stage': 'Complete', 'percent': 100, 'data': pd.DataFrame().to_csv(index=False)})
+            yield json.dumps({'stage': 'Complete', 'percent': 100, 'files': []})
             return
         
         yield json.dumps({'stage': '6/9: Fetching brand website content...', 'percent': 30})
@@ -137,28 +151,45 @@ def run_augmentation(
         yield json.dumps({'stage': '7/9: Analyzing keyword relevancy...', 'percent': 35})
         relevant_df = check_relevancy(filtered_df, site_content)
         if relevant_df.empty:
-            yield json.dumps({'stage': 'Complete', 'percent': 100, 'data': pd.DataFrame().to_csv(index=False)})
+            yield json.dumps({'stage': 'Complete', 'percent': 100, 'files': []})
             return
 
         yield json.dumps({'stage': '8/9: Starting deep enrichment pipeline...', 'percent': 40})
-        
-        # This is now wrapped in the main try/except block
-        enriched_df = yield from run_pipeline_model(relevant_df, brand_url, landing_url)
 
-        if enriched_df.empty:
-            # This is not a crash, but we should inform the user.
-            yield json.dumps({'stage': 'Error', 'percent': 100, 'error': 'The model did not generate any enriched keywords from the seeds.'})
+        # ---------- CHANGED: pass list of landing URLs; forward pipeline progress ----------
+        outputs_by_lp = yield from run_pipeline_model(relevant_df, brand_url, landing_urls)
+
+        if not outputs_by_lp or all(df_out.empty for df_out in outputs_by_lp.values()):
+            yield json.dumps({'stage': 'Error', 'percent': 100, 'error': 'No enriched keywords produced for any landing page.'})
             return
+
+        # Emit one FileReady event per landing page with CSV data inline.
+        manifest = []
+        for lp_url, df_out in outputs_by_lp.items():
+            if df_out.empty:
+                continue
+            fname = f"keywords_{_slugify_url(lp_url)}.csv"
+            csv_text = df_out.to_csv(index=False)
+            manifest.append({"landing_url": lp_url, "filename": fname, "rows": int(len(df_out))})
+
+            # Per-file SSE message carrying the CSV so frontend can save each file.
+            yield json.dumps({
+                'stage': 'FileReady',
+                'percent': 99,
+                'landing_url': lp_url,
+                'filename': fname,
+                'rows': int(len(df_out)),
+                'data': csv_text
+            })
 
         yield json.dumps({'stage': '9/9: Finalizing results...', 'percent': 99})
         yield json.dumps({
             'stage': 'Complete',
             'percent': 100,
-            'data': enriched_df.to_csv(index=False)
+            'files': manifest   # summary only; CSVs sent in FileReady events
         })
 
     except Exception as e:
-        # This single block now catches ALL errors and reports them gracefully.
         print("=== AUGMENTATION ERROR TRACEBACK ===")
         print(traceback.format_exc())
         error_detail = str(e)
